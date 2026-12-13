@@ -81,6 +81,10 @@ button, input { font: inherit; color: inherit; }
 .drop h1 { margin: 0 0 10px; font-family: var(--display); font-weight: 800; font-size: clamp(44px, 6.4vw, 84px); line-height: 0.95; letter-spacing: -0.015em; max-width: 12ch; }
 .drop-lead { margin: 0 0 22px; font-size: 19px; max-width: 46ch; }
 .drop-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.link-row { margin-top: 26px; padding-top: 22px; border-top: 2px solid var(--line); display: grid; gap: 8px; max-width: 640px; }
+.link-row label { font-size: 15px; }
+.link-box { display: flex; gap: 10px; flex-wrap: wrap; }
+.link-box input { flex: 1 1 260px; min-width: 0; font-size: 16px; padding: 10px 12px; border: 3px solid var(--tarmac); border-radius: 10px; background: var(--paint); }
 .drop-foot { margin: 22px 0 0; font-size: 14px; color: var(--tarmac-2); max-width: 60ch; }
 
 .btn { font-family: var(--display); font-weight: 700; font-size: 22px; padding: 8px 22px; border-radius: 10px; border: 3px solid var(--tarmac); background: var(--tarmac); color: var(--paint); cursor: pointer; }

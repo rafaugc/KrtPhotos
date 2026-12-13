@@ -24,10 +24,11 @@
     clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), ms || 4200);
   }
   const plural = (n, one, many) => (n === 1 ? one : many);
-  function timeOf(name, file) {
+  /* Hora de la foto: del nombre si la lleva; la fecha del archivo solo vale en fotos elegidas del disco. */
+  function timeOf(name, file, local) {
     const m = name.match(/(\d{4})(\d{2})(\d{2})[_-]?(\d{2})(\d{2})(\d{2})/);
     if (m) return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) / 1000;
-    return file && file.lastModified ? file.lastModified / 1000 : NaN;
+    return local && file && file.lastModified ? file.lastModified / 1000 : NaN;
   }
   async function decode(file) {
     if (window.createImageBitmap) {
@@ -211,13 +212,16 @@
   }));
 
   /* ---------- carga de fotos ---------- */
-  function addFile(file, name) {
+  function addFile(file, name, original) {
+    const local = !name && !original;
     name = (name || file.name || '').split('/').pop();
     if (!IMG_RE.test(name) || name.startsWith('.')) return;
-    state.items.push({ name, file, time: timeOf(name, file) });
+    state.items.push({ name, file, time: timeOf(name, file, local), original: original || null });
   }
-  async function addZip(file) {
-    toast('Abriendo ' + file.name + '…', 60000);
+  /* La foto a tamaño completo (en enlaces de Drive se descarga solo al guardar). */
+  async function fullPhoto(it) { return it.original ? await it.original() : it.file; }
+  /* Abre un zip según va llegando (del disco o de un enlace) sin esperar a tenerlo entero. */
+  async function addZipStream(stream, onBytes) {
     await new Promise((resolve, reject) => {
       const unz = new fflate.Unzip();
       unz.register(fflate.UnzipInflate);
@@ -236,13 +240,139 @@
       };
       (async () => {
         try {
-          const reader = file.stream().getReader();
-          for (;;) { const { done, value } = await reader.read(); if (done) break; unz.push(value, false); }
+          const reader = stream.getReader(); let got = 0;
+          for (;;) {
+            if (state.cancel) { try { reader.cancel(); } catch (e) { /* ya cerrado */ } throw new Error('cancel'); }
+            const { done, value } = await reader.read(); if (done) break;
+            got += value.length; unz.push(value, false); if (onBytes) onBytes(got);
+          }
           unz.push(new Uint8Array(0), true); ended = true; maybeDone();
         } catch (e) { reject(e); }
       })();
     });
   }
+  async function addZip(file) {
+    toast('Abriendo ' + file.name + '…', 60000);
+    state.cancel = false;
+    await addZipStream(file.stream());
+  }
+
+  /* ---------- fotos desde un enlace (Dropbox, Drive, zip o página con fotos) ---------- */
+  const PROXY = 'https://krtphotos-proxy.rafaugc.workers.dev/?url=';
+  const via = (u, opts) => fetch(PROXY + encodeURIComponent(u), opts);
+  async function pool(list, n, fn) {
+    let i = 0;
+    await Promise.all(Array.from({ length: Math.min(n, list.length) }, async () => { while (i < list.length && !state.cancel) { const k = i++; await fn(list[k], k); } }));
+    if (state.cancel) throw new Error('cancel');
+  }
+  const mb = (b) => Math.round(b / 1e6);
+
+  async function loadDropbox(url) {
+    const u = new URL(url); u.searchParams.set('dl', '1');
+    setProgress(0, 'Conectando con Dropbox…');
+    const r = await via(u.href);
+    if (!r.ok) throw new Error('Dropbox ha respondido ' + r.status + '. Comprueba que el enlace es público.');
+    const type = r.headers.get('content-type') || '', total = +r.headers.get('content-length') || 0;
+    if (/zip/.test(type)) {
+      await addZipStream(r.body, (got) => setProgress(total ? got / total : 0, 'Descargando de Dropbox: ' + mb(got) + (total ? ' de ' + mb(total) : '') + ' MB · ' + state.items.length + ' fotos'));
+    } else if (/image\//.test(type)) {
+      const name = decodeURIComponent(u.pathname.split('/').pop() || 'foto.jpg');
+      addFile(new File([await r.blob()], name, { type }), name);
+    } else throw new Error('Ese enlace de Dropbox no es una carpeta ni una foto pública.');
+  }
+
+  async function loadDrive(url) {
+    const m = url.match(/\/folders\/([\w-]{10,})/) || url.match(/[?&]id=([\w-]{10,})/);
+    if (!m) throw new Error('No reconozco la carpeta en ese enlace de Drive. Usa el enlace de la carpeta compartida.');
+    setProgress(0, 'Leyendo la carpeta de Drive…');
+    const r = await via('https://drive.google.com/embeddedfolderview?id=' + m[1]);
+    if (!r.ok) throw new Error('Drive ha respondido ' + r.status + '. La carpeta tiene que estar compartida con "cualquier persona con el enlace".');
+    const html = await r.text();
+    const files = [...html.matchAll(/id="entry-([\w-]+)"[\s\S]*?flip-entry-title">([^<]*)</g)].map((x) => ({ id: x[1], name: x[2].trim() })).filter((f) => IMG_RE.test(f.name));
+    if (!files.length) throw new Error('No he encontrado fotos en esa carpeta de Drive (¿es pública? Las subcarpetas no se leen todavía).');
+    let done = 0;
+    await pool(files, 6, async (f) => {
+      try {
+        const t = await via('https://lh3.googleusercontent.com/d/' + f.id + '=w2048');
+        if (t.ok) {
+          const orig = async () => { const o = await via('https://drive.google.com/uc?export=download&id=' + f.id); if (!o.ok) throw new Error('Drive no ha entregado ' + f.name); return await o.blob(); };
+          addFile(new File([await t.blob()], f.name, { type: 'image/jpeg' }), f.name, orig);
+        }
+      } catch (e) { /* foto no accesible: se salta */ }
+      setProgress(++done / files.length, 'Trayendo fotos de Drive: ' + done + ' de ' + files.length);
+    });
+  }
+
+  async function loadPage(url) {
+    setProgress(0, 'Abriendo el enlace…');
+    const r = await via(url);
+    if (!r.ok) throw new Error('Esa página ha respondido ' + r.status + '.');
+    const type = r.headers.get('content-type') || '', total = +r.headers.get('content-length') || 0;
+    const final = r.headers.get('x-final-url') || url;
+    if (/zip/.test(type) || /\.zip($|\?)/i.test(final)) {
+      await addZipStream(r.body, (got) => setProgress(total ? got / total : 0, 'Descargando: ' + mb(got) + (total ? ' de ' + mb(total) : '') + ' MB'));
+      return;
+    }
+    if (/image\//.test(type)) { const name = decodeURIComponent(new URL(final).pathname.split('/').pop() || 'foto.jpg'); addFile(new File([await r.blob()], name, { type }), name); return; }
+    const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+    const abs = (h) => { try { return new URL(h, final).href; } catch (e) { return ''; } };
+    const isImg = (h) => /\.(jpe?g|png|webp)($|[?#])/i.test(h);
+    const urls = new Map();
+    // primero los enlaces a la foto grande; después las imágenes incrustadas
+    doc.querySelectorAll('a[href]').forEach((a) => { const h = abs(a.getAttribute('href')); if (h && isImg(h)) urls.set(h, 1); });
+    doc.querySelectorAll('img, source').forEach((im) => {
+      const set = im.getAttribute('data-srcset') || im.getAttribute('srcset');
+      let h = im.getAttribute('data-full') || im.getAttribute('data-large') || im.getAttribute('data-src') || im.getAttribute('data-lazy-src') || im.getAttribute('src') || '';
+      if (set) { const best = set.split(',').map((x) => x.trim().split(/\s+/)).sort((a, b) => parseFloat(b[1] || 0) - parseFloat(a[1] || 0))[0]; if (best && best[0]) h = best[0]; }
+      h = abs(h);
+      const w = +im.getAttribute('width') || 0;
+      if (h && isImg(h) && !(w && w < 200) && !/logo|icon|sprite|favicon|avatar|banner/i.test(h)) urls.set(h, 1);
+    });
+    const list = [...urls.keys()];
+    if (list.length < 2) {
+      const gated = doc.querySelector('input[type=password], form[id*=cceso], form[id*=ogin]');
+      throw new Error(gated ? 'Esa galería pide pulsar un botón o una contraseña para mostrar las fotos, y no se puede leer desde un enlace.' : 'No he encontrado fotos en esa página. Si las muestra al pulsar un botón o al desplazarse, no se pueden leer desde un enlace.');
+    }
+    let done = 0; const seen = {};
+    await pool(list, 6, async (h) => {
+      try {
+        const f = await via(h);
+        if (f.ok && /image\//.test(f.headers.get('content-type') || '')) {
+          const b = await f.blob();
+          if (b.size > 30000) { // descarta iconos y miniaturas diminutas
+            let name = decodeURIComponent(new URL(h).pathname.split('/').pop() || 'foto.jpg');
+            if (seen[name]) name = name.replace(/(\.\w+)$/, '-' + seen[name] + '$1'); seen[name] = (seen[name] || 0) + 1;
+            addFile(new File([b], name, { type: b.type }), name);
+          }
+        }
+      } catch (e) { /* foto no accesible: se salta */ }
+      setProgress(++done / list.length, 'Trayendo fotos: ' + done + ' de ' + list.length);
+    });
+  }
+
+  async function loadLink(raw) {
+    let url = (raw || '').trim();
+    if (!url) { toast('Pega primero el enlace.'); return; }
+    if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+    let host;
+    try { host = new URL(url).hostname; } catch (e) { toast('Eso no parece un enlace.'); return; }
+    if (state.busy) return;
+    state.busy = true; state.cancel = false;
+    const before = state.items.length;
+    $('drop').hidden = true; $('loaded').hidden = true; $('progress').hidden = false;
+    try {
+      if (/(^|\.)dropbox\.com$/.test(host)) await loadDropbox(url);
+      else if (/(^|\.)drive\.google\.com$/.test(host)) await loadDrive(url);
+      else await loadPage(url);
+      state.items.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+      if (state.items.length === before) toast('No he encontrado fotos en ese enlace.', 8000);
+    } catch (e) {
+      if (e.message !== 'cancel') toast(/Failed to fetch|NetworkError/i.test(e.message) ? 'No he podido conectar. Comprueba tu conexión y el enlace.' : e.message, 9000);
+    }
+    state.busy = false; $('progress').hidden = true;
+    renderLoaded();
+  }
+
   async function walkEntry(entry, out) {
     if (entry.isFile) { await new Promise((res) => entry.file((f) => { out.push(f); res(); }, () => res())); return; }
     if (entry.isDirectory) {
@@ -282,6 +412,8 @@
     $('goHint').textContent = !state.items.length ? '' : !ok ? 'Escribe tu dorsal o pega una foto de tu piloto.' : k0 && !(k0.ref && k0.box) ? 'Solo con el dorsal encontrará las fotos donde la placa se lea. Añade una foto de tu piloto para encontrar más.' : k0 && !k0.num ? 'Sin dorsal buscará solo por los colores del piloto.' : '';
   }
 
+  $('linkGo').addEventListener('click', () => loadLink($('linkUrl').value));
+  $('linkUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); loadLink($('linkUrl').value); } });
   $('pickFolder').addEventListener('click', () => $('folderInput').click());
   $('pickFiles').addEventListener('click', () => $('filesInput').click());
   $('folderInput').addEventListener('change', (e) => { takeFiles([...e.target.files]); e.target.value = ''; });
@@ -497,7 +629,7 @@
           for (const it of sel) {
             let name = it.name; if (seen[name]) name = name.replace(/(\.\w+)$/, ' (' + seen[it.name] + ')$1'); seen[it.name] = (seen[it.name] || 0) + 1;
             const f = new fflate.ZipPassThrough(kartLabel() + '/' + name);
-            zip.add(f); f.push(new Uint8Array(await it.file.arrayBuffer()), true);
+            zip.add(f); f.push(new Uint8Array(await (await fullPhoto(it)).arrayBuffer()), true);
           }
           zip.end();
         })().catch(rej);
@@ -518,7 +650,7 @@
       try {
         const root = await window.showDirectoryPicker({ mode: 'readwrite' });
         const dir = await root.getDirectoryHandle(kartLabel(), { create: true });
-        for (const it of sel) { const fh = await dir.getFileHandle(it.name, { create: true }); const w = await fh.createWritable(); await w.write(it.file); await w.close(); }
+        for (const it of sel) { const fh = await dir.getFileHandle(it.name, { create: true }); const w = await fh.createWritable(); await w.write(await fullPhoto(it)); await w.close(); }
         toast(sel.length + plural(sel.length, ' foto guardada', ' fotos guardadas') + ' en la carpeta "' + kartLabel() + '".');
       } catch (e) { if (e.name !== 'AbortError') toast('No he podido guardar en esa carpeta: ' + e.message, 8000); }
     });
@@ -527,7 +659,8 @@
     $('saveShare').hidden = false;
     $('saveShare').addEventListener('click', async () => {
       const sel = needSel(); if (!sel.length) return;
-      const files = sel.map((it) => new File([it.file], it.name, { type: it.file.type || 'image/jpeg' }));
+      const files = [];
+      for (const it of sel) { const b = await fullPhoto(it); files.push(new File([b], it.name, { type: b.type || 'image/jpeg' })); }
       if (!navigator.canShare({ files })) { toast('Este dispositivo no deja compartir tantas fotos a la vez. Usa "Descargar zip".'); return; }
       try { await navigator.share({ files, title: kartLabel() }); } catch (e) { /* cancelado */ }
     });

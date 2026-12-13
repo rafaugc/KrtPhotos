@@ -58,12 +58,18 @@
 
     <div id="drop" class="drop">
       <h1>Encuentra las fotos de tu kart</h1>
-      <p class="drop-lead">Arrastra aquí la carpeta de la carrera, un zip o las fotos sueltas.</p>
+      <p class="drop-lead">Arrastra aquí la carpeta de la carrera, un zip o las fotos sueltas, o pega el enlace donde están.</p>
       <div class="drop-actions">
         <button id="pickFolder" class="btn" type="button">Elegir carpeta</button>
         <button id="pickFiles" class="btn btn-quiet" type="button">Elegir fotos o zip</button>
       </div>
-      <p class="drop-foot">¿Están en Dropbox o Drive? Descarga la carpeta desde allí y arrástrala. El enlace directo llegará en la siguiente versión.</p>
+      <div class="link-row">
+        <label for="linkUrl">O pega el enlace de Dropbox, de Drive o de una página con las fotos</label>
+        <div class="link-box">
+          <input id="linkUrl" type="url" inputmode="url" placeholder="https://www.dropbox.com/…" autocomplete="off" spellcheck="false">
+          <button id="linkGo" class="btn" type="button">Cargar enlace</button>
+        </div>
+      </div>
       <input id="folderInput" type="file" webkitdirectory multiple hidden>
       <input id="filesInput" type="file" accept="image/*,.zip,application/zip" multiple hidden>
     </div>

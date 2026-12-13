@@ -4,10 +4,14 @@ Encuentra las fotos de tu kart en la carpeta de la carrera.
 
 1. Escribe tu dorsal en la placa amarilla.
 2. Pega (Cmd+V) una foto donde se vea a tu piloto y marca un recuadro ajustado, del casco a las rodillas.
-3. Arrastra la carpeta de fotos, un zip o las fotos sueltas.
+3. Arrastra la carpeta de fotos, un zip o las fotos sueltas, o pega el enlace de
+   Dropbox, de Drive o de una página con las fotos.
 4. Pulsa **Buscar mi kart**, revisa las dudosas y descarga las tuyas.
 
-Todo se procesa en tu navegador: ninguna foto se sube a ningún servidor.
+El reconocimiento se hace en tu navegador. Al cargar desde un enlace, las fotos
+pasan por un intermediario propio (un Cloudflare Worker, `krtphotos-proxy`) que
+solo las reenvía: los navegadores no dejan que una web lea Dropbox o Drive
+directamente.
 
 ## Cómo reconoce tu kart
 
@@ -34,5 +38,5 @@ los modelos PP-OCRv4 de [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR)
 
 ## Pendiente
 
-- Pegar directamente un enlace de Dropbox o Google Drive.
+- Subcarpetas de Drive.
 - Guardar en Google Fotos.
