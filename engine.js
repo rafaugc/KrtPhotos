@@ -159,9 +159,130 @@
 
   function scan(img, sig) { return scanMap(binMap(img), img.width, img.height, sig); }
 
+  /* ---------- Dorsales: placas amarillas con dígitos oscuros ---------- */
+  // Dos colores de placa: amarillo vivo (placa frontal) y amarillo-lima apagado (placa del volante, a la sombra).
+  const PLATE = [
+    (r, g, b) => { const mx = r > g ? r : g; return mx >= 95 && b <= 0.52 * mx && g >= r * 0.66 && g <= r * 1.4; },
+    (r, g, b) => { const mx = r > g ? r : g; return mx >= 90 && b <= 0.72 * mx && mx - b >= 28 && g >= r * 0.66 && g <= r * 1.4; },
+  ];
+  const isDark = (r, g, b) => r < 100 && g < 100 && b < 110 && r + g + b < 255;
+
+  /* Dígitos = píxeles oscuros que tienen color de placa a su izquierda y a su derecha. */
+  function insideDark(data, w, h, tier) {
+    const isP = PLATE[tier], pl = new Uint8Array(w * h); let plate = 0;
+    for (let i = 0, p = 0; i < w * h; i++, p += 4) if (isP(data[p], data[p + 1], data[p + 2])) { pl[i] = 1; plate++; }
+    const m = new Uint8Array(w * h); let n = 0;
+    for (let y = 0; y < h; y++) {
+      let f = -1, l = -1;
+      for (let x = 0; x < w; x++) if (pl[y * w + x]) { if (f < 0) f = x; l = x; }
+      for (let x = f; f >= 0 && x <= l; x++) {
+        if (pl[y * w + x]) continue;
+        const p = (y * w + x) * 4;
+        if (isDark(data[p], data[p + 1], data[p + 2])) { m[y * w + x] = 1; n++; }
+      }
+    }
+    return { mask: m, frac: n / (w * h), plate: plate / (w * h) };
+  }
+
+  function platesTier(img, tier) {
+    const { data, width: W, height: H } = img, isP = PLATE[tier];
+    const mask = new Uint8Array(W * H);
+    for (let i = 0, p = 0; i < W * H; i++, p += 4) if (isP(data[p], data[p + 1], data[p + 2])) mask[i] = 1;
+    const seen = new Uint8Array(W * H), st = new Int32Array(W * H);
+    let comps = [];
+    for (let s = 0; s < W * H; s++) {
+      if (!mask[s] || seen[s]) continue;
+      let sp = 0; st[sp++] = s; seen[s] = 1;
+      let x0 = W, x1 = 0, y0 = H, y1 = 0, cnt = 0;
+      while (sp) {
+        const i = st[--sp], x = i % W, y = (i / W) | 0; cnt++;
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        if (x > 0 && mask[i - 1] && !seen[i - 1]) { seen[i - 1] = 1; st[sp++] = i - 1; }
+        if (x < W - 1 && mask[i + 1] && !seen[i + 1]) { seen[i + 1] = 1; st[sp++] = i + 1; }
+        if (y > 0 && mask[i - W] && !seen[i - W]) { seen[i - W] = 1; st[sp++] = i - W; }
+        if (y < H - 1 && mask[i + W] && !seen[i + W]) { seen[i + W] = 1; st[sp++] = i + W; }
+      }
+      const w = x1 - x0 + 1, h = y1 - y0 + 1;
+      if (cnt >= 25 && h >= 6 && w >= 6 && w < W * 0.4 && h < H * 0.5) comps.push({ x0, x1, y0, y1, cnt });
+    }
+    if (comps.length > 400) { comps.sort((a, b) => b.cnt - a.cnt); comps = comps.slice(0, 400); }
+    // los dígitos parten la placa en trozos: unir los que están pegados
+    let merged = true;
+    while (merged) {
+      merged = false;
+      outer: for (let a = 0; a < comps.length; a++) for (let b = a + 1; b < comps.length; b++) {
+        const A = comps[a], B = comps[b];
+        const gap = Math.max(3, 0.3 * Math.max(A.y1 - A.y0 + 1, B.y1 - B.y0 + 1));
+        const dx = Math.max(0, Math.max(A.x0, B.x0) - Math.min(A.x1, B.x1)), dy = Math.max(0, Math.max(A.y0, B.y0) - Math.min(A.y1, B.y1));
+        const nw = Math.max(A.x1, B.x1) - Math.min(A.x0, B.x0), nh = Math.max(A.y1, B.y1) - Math.min(A.y0, B.y0);
+        if (dx <= gap && dy <= gap * 0.5 && nw < W * 0.3 && nh < H * 0.35) {
+          comps[a] = { x0: Math.min(A.x0, B.x0), x1: Math.max(A.x1, B.x1), y0: Math.min(A.y0, B.y0), y1: Math.max(A.y1, B.y1), cnt: A.cnt + B.cnt };
+          comps.splice(b, 1); merged = true; break outer;
+        }
+      }
+    }
+    const out = [];
+    for (const c of comps) {
+      const w = c.x1 - c.x0 + 1, h = c.y1 - c.y0 + 1;
+      if (h < 12 || w < 14) continue;
+      const ar = w / h; if (ar < 0.6 || ar > 3.2) continue;
+      const sub = new Uint8ClampedArray(w * h * 4);
+      for (let y = 0; y < h; y++) { const o = ((c.y0 + y) * W + c.x0) * 4; sub.set(data.subarray(o, o + w * 4), y * w * 4); }
+      const e = insideDark(sub, w, h, tier);
+      if (e.frac < 0.06 || e.frac > 0.5 || e.plate < 0.25) continue;
+      out.push({ x: c.x0 / W, y: c.y0 / H, w: w / W, h: h / H, px: h, tier });
+    }
+    return out;
+  }
+
+  /* Candidatas a placa en una foto (fracciones 0..1), las más grandes primero. */
+  function findPlates(img, max) {
+    const all = platesTier(img, 0).concat(platesTier(img, 1));
+    all.sort((a, b) => b.px - a.px);
+    const out = [];
+    for (const p of all) {
+      const dup = out.some((q) => {
+        const ix = Math.min(p.x + p.w, q.x + q.w) - Math.max(p.x, q.x), iy = Math.min(p.y + p.h, q.y + q.h) - Math.max(p.y, q.y);
+        return ix > 0 && iy > 0 && ix * iy > 0.6 * Math.min(p.w * p.h, q.w * q.h) && p.tier === q.tier;
+      });
+      if (!dup) out.push(p);
+      if (out.length >= (max || 12)) break;
+    }
+    return out;
+  }
+
+  /* Recorte de una placa -> imagen limpia para leer: dígitos negros sobre blanco, sin motas. */
+  function digitImage(img, tier) {
+    const { data, width: w, height: h } = img;
+    const m = insideDark(data, w, h, tier).mask;
+    const seen = new Uint8Array(w * h), st = new Int32Array(w * h);
+    let x0 = w, x1 = 0, y0 = h, y1 = 0, kept = 0;
+    for (let s = 0; s < w * h; s++) {
+      if (!m[s] || seen[s]) continue;
+      let sp = 0; st[sp++] = s; seen[s] = 1;
+      const px = []; let cy0 = h, cy1 = 0, cx0 = w, cx1 = 0;
+      while (sp) {
+        const i = st[--sp], x = i % w, y = (i / w) | 0; px.push(i);
+        if (y < cy0) cy0 = y; if (y > cy1) cy1 = y; if (x < cx0) cx0 = x; if (x > cx1) cx1 = x;
+        if (x > 0 && m[i - 1] && !seen[i - 1]) { seen[i - 1] = 1; st[sp++] = i - 1; }
+        if (x < w - 1 && m[i + 1] && !seen[i + 1]) { seen[i + 1] = 1; st[sp++] = i + 1; }
+        if (y > 0 && m[i - w] && !seen[i - w]) { seen[i - w] = 1; st[sp++] = i - w; }
+        if (y < h - 1 && m[i + w] && !seen[i + w]) { seen[i + w] = 1; st[sp++] = i + w; }
+      }
+      if (cy1 - cy0 + 1 < h * 0.35) { for (const i of px) m[i] = 0; }
+      else { kept++; if (cx0 < x0) x0 = cx0; if (cx1 > x1) x1 = cx1; if (cy0 < y0) y0 = cy0; if (cy1 > y1) y1 = cy1; }
+    }
+    if (!kept || kept > 4) return null;
+    const cw = x1 - x0 + 1, ch = y1 - y0 + 1;
+    const out = new Uint8Array(cw * ch).fill(255);
+    for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) if (m[(y0 + y) * w + x0 + x]) out[y * cw + x] = 0;
+    return { data: out, width: cw, height: ch };
+  }
+
+
   /* Umbrales medidos con la carpeta de Henakart del 13-12-2026 (211 fotos). */
   const SURE = 0.9, MAYBE = 0.65;
   function verdict(score) { return score >= SURE ? 'sure' : score >= MAYBE ? 'maybe' : 'no'; }
 
-  root.KRT = { bin, binMap, makeBackground, addToBackground, learn, scanMap, scan, verdict, SURE, MAYBE, NB };
+  root.KRT = { bin, binMap, makeBackground, addToBackground, learn, scanMap, scan, verdict, findPlates, digitImage, SURE, MAYBE, NB };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -30,13 +30,13 @@
       <label class="plate" for="num">
         <input id="num" class="plate-num" inputmode="numeric" pattern="[0-9]*" maxlength="3" placeholder="25" autocomplete="off" aria-label="Dorsal del kart">
       </label>
-      <p class="plate-hint">Escribe tu dorsal</p>
+      <p class="plate-hint">Escribe tu dorsal: se leerá en las placas</p>
     </div>
 
     <div class="ref">
       <div id="refEmpty" class="ref-empty" tabindex="0" role="button" aria-label="Añadir foto de referencia">
         <strong>Pega una foto de tu piloto</strong>
-        <span>Cmd+V, arrástrala aquí o toca para elegirla</span>
+        <span>Cmd+V, arrástrala aquí o toca para elegirla. Encuentra las fotos donde el dorsal no se lee.</span>
       </div>
       <div id="refStage" class="ref-stage" hidden>
         <canvas id="refCanvas"></canvas>
@@ -123,6 +123,7 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
+<script src="vendor/tesseract.min.js"></script>
 <script src="fflate.js"></script>
 <script src="engine.js"></script>
 <script src="app.js"></script>

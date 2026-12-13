@@ -50,6 +50,50 @@
   }
   const tick = () => new Promise((r) => setTimeout(r, 0));
 
+  /* ---------- lector de dorsales (Tesseract, en el propio navegador) ---------- */
+  let ocrP = null;
+  function getOcr() {
+    if (ocrP) return ocrP;
+    ocrP = (async () => {
+      if (!window.Tesseract || location.protocol === 'file:') return null;
+      try {
+        const abs = (p) => new URL(p, location.href).href;
+        const w = await Tesseract.createWorker('eng', 1, { workerPath: abs('vendor/worker.min.js'), corePath: abs('vendor/'), langPath: abs('vendor/lang'), gzip: true });
+        await w.setParameters({ tessedit_char_whitelist: '0123456789', tessedit_pageseg_mode: '7' });
+        return w;
+      } catch (e) { console.warn('OCR no disponible', e); return null; }
+    })();
+    return ocrP;
+  }
+  const plateC = document.createElement('canvas'), digitC = document.createElement('canvas'), readC = document.createElement('canvas');
+  /* Lee los dorsales visibles en una foto. src = foto a tamaño completo; img = la misma a tamaño de análisis. */
+  async function readPlates(ocr, src, img) {
+    const sw = src.width || src.naturalWidth, sh = src.height || src.naturalHeight, reads = [];
+    for (const p of KRT.findPlates(img, 10)) {
+      const cw = Math.max(1, Math.round(p.w * sw)), ch = Math.max(1, Math.round(p.h * sh));
+      const dh = Math.min(110, ch), dw = Math.max(1, Math.round((cw * dh) / ch));
+      plateC.width = dw; plateC.height = dh;
+      const pc = plateC.getContext('2d', { willReadFrequently: true });
+      pc.drawImage(src, Math.round(p.x * sw), Math.round(p.y * sh), cw, ch, 0, 0, dw, dh);
+      const d = KRT.digitImage(pc.getImageData(0, 0, dw, dh), p.tier);
+      if (!d) continue;
+      digitC.width = d.width; digitC.height = d.height;
+      const id = new ImageData(d.width, d.height);
+      for (let i = 0; i < d.data.length; i++) { const v = d.data[i]; id.data[i * 4] = id.data[i * 4 + 1] = id.data[i * 4 + 2] = v; id.data[i * 4 + 3] = 255; }
+      digitC.getContext('2d').putImageData(id, 0, 0);
+      const rh = 48, rw = Math.max(8, Math.round((d.width * rh) / d.height));
+      readC.width = rw + 32; readC.height = rh + 32;
+      const rc = readC.getContext('2d'); rc.fillStyle = '#fff'; rc.fillRect(0, 0, readC.width, readC.height);
+      rc.drawImage(digitC, 16, 16, rw, rh);
+      try {
+        const r = await ocr.recognize(readC);
+        const num = String(r.data.text || '').replace(/\D/g, '');
+        if (num && num.length <= 3 && r.data.confidence >= 60) reads.push({ num: String(+num), conf: r.data.confidence, x: p.x, y: p.y, w: p.w, h: p.h });
+      } catch (e) { /* placa ilegible */ }
+    }
+    return reads;
+  }
+
   /* ---------- karts guardados ---------- */
   function saveKarts() {
     try { localStorage.setItem(STORE, JSON.stringify(state.karts)); } catch (e) { /* sin almacenamiento: se sigue igual */ }
@@ -230,12 +274,13 @@
     $('countPhotos').textContent = n; $('countLabel').textContent = plural(n, 'foto cargada', 'fotos cargadas');
     updateGo();
   }
-  function readyKarts() { return state.karts.map((k, i) => (k.ref && k.box ? i : -1)).filter((i) => i >= 0); }
+  function readyKarts() { return state.karts.map((k, i) => ((k.ref && k.box) || k.num ? i : -1)).filter((i) => i >= 0); }
   function updateGo() {
     const ok = state.items.length > 0 && readyKarts().length > 0;
     $('go').disabled = !ok;
     $('go').textContent = readyKarts().length > 1 ? 'Buscar mis karts' : 'Buscar mi kart';
-    $('goHint').textContent = ok ? '' : state.items.length ? 'Falta la foto de referencia de tu piloto (columna del dorsal).' : '';
+    const k0 = state.karts[readyKarts()[0]];
+    $('goHint').textContent = !state.items.length ? '' : !ok ? 'Escribe tu dorsal o pega una foto de tu piloto.' : k0 && !(k0.ref && k0.box) ? 'Solo con el dorsal encontrará las fotos donde la placa se lea. Añade una foto de tu piloto para encontrar más.' : k0 && !k0.num ? 'Sin dorsal buscará solo por los colores del piloto.' : '';
   }
 
   $('pickFolder').addEventListener('click', () => $('folderInput').click());
@@ -283,26 +328,44 @@
         if (d % 4 === 0) await tick();
       }
       // 2. firma de cada piloto
-      const sigs = [];
+      const sigs = [], weakRef = [];
       const keepActive = state.active;
       for (const ki of idxs) {
+        const kk = state.karts[ki];
+        if (!(kk.ref && kk.box)) { sigs.push(null); continue; }
         state.active = ki; await renderKart();
-        const sig = KRT.learn(refImageData(), bg, state.karts[ki].box);
-        if (!sig.usable) { state.active = ki; throw new Error('ref:' + (state.karts[ki].num || '?')); }
-        sigs.push(sig);
+        const sig = KRT.learn(refImageData(), bg, kk.box);
+        if (!sig.usable && !kk.num) { state.active = ki; throw new Error('ref:?'); }
+        if (!sig.usable) weakRef.push(kk.num);
+        sigs.push(sig.usable ? sig : null);
       }
+      const wantOcr = idxs.some((ki) => state.karts[ki].num);
+      let ocr = null;
+      if (wantOcr) { setProgress(0.08, 'Preparando el lector de dorsales…'); ocr = await getOcr(); }
+      if (wantOcr && !ocr && sigs.every((s) => !s)) throw new Error('noocr');
       state.active = keepActive; await renderKart();
       // 3. foto a foto
       const out = [];
       for (let i = 0; i < N; i++) {
         if (state.cancel) throw new Error('cancel');
         setProgress(0.08 + 0.92 * (i / N), 'Foto ' + (i + 1) + ' de ' + N);
-        const rec = { thumb: null, per: sigs.map(() => ({ score: 0, x: 0, y: 0, w: 0, h: 0 })) };
+        const rec = { thumb: null, reads: [], per: sigs.map(() => ({ score: 0, x: 0, y: 0, w: 0, h: 0 })) };
         try {
           const src = await decode(items[i].file);
           const ctx = drawTo(work, src, ANALYSIS_W);
-          const map = KRT.binMap(ctx.getImageData(0, 0, work.width, work.height));
-          rec.per = sigs.map((s) => KRT.scanMap(map, work.width, work.height, s));
+          const img = ctx.getImageData(0, 0, work.width, work.height);
+          const map = KRT.binMap(img);
+          rec.per = sigs.map((s) => (s ? KRT.scanMap(map, work.width, work.height, s) : { score: 0, x: 0, y: 0, w: 0, h: 0 }));
+          rec.reads = ocr ? await readPlates(ocr, src, img) : [];
+          rec.per.forEach((p, k) => {
+            const num = state.karts[idxs[k]].num, hit = num && rec.reads.find((r) => r.num === String(+num));
+            if (!hit) return;
+            p.plate = true;
+            if (p.score < KRT.MAYBE) { // sin coincidencia de colores: la lupa enseña la placa
+              const s = Math.max(hit.w, hit.h * 0.6) * 3;
+              p.x = Math.max(0, hit.x + hit.w / 2 - s / 2); p.w = s; p.h = hit.h * 3; p.y = Math.max(0, hit.y + hit.h / 2 - p.h * 0.62);
+            }
+          });
           rec.zoom = [];
           for (const p of rec.per) {
             if (!p.w) { rec.zoom.push(null); continue; }
@@ -322,20 +385,23 @@
       }
       // 4. veredictos; una foto pegada en el tiempo a una segura pasa a dudosa
       sigs.forEach((_, k) => {
-        out.forEach((r) => { r.per[k].verdict = KRT.verdict(r.per[k].score); });
+        out.forEach((r) => { r.per[k].verdict = r.per[k].plate ? 'sure' : KRT.verdict(r.per[k].score); });
         const sureTimes = out.map((r, i) => (r.per[k].verdict === 'sure' ? items[i].time : NaN)).filter((t) => !isNaN(t));
         out.forEach((r, i) => {
           const p = r.per[k];
-          if (p.verdict === 'no' && p.score >= 0.25 && sureTimes.some((t) => Math.abs(t - items[i].time) <= 2)) p.verdict = 'maybe';
+          if (p.verdict === 'no' && (p.score >= 0.25 || !sigs[k]) && sureTimes.some((t) => Math.abs(t - items[i].time) <= (sigs[k] ? 2 : 1))) p.verdict = 'maybe';
           p.on = p.verdict === 'sure';
         });
       });
-      state.out = out; state.sigKarts = idxs; state.showKart = 0;
+      state.out = out; state.sigKarts = idxs; state.showKart = 0; state.ocrOn = !!ocr; state.colorOn = sigs.map((s) => !!s);
+      if (wantOcr && !ocr) toast('No he podido cargar el lector de dorsales: he buscado solo por colores.', 8000);
+      else if (weakRef.length) toast('La foto de referencia del kart ' + weakRef.join(', ') + ' tiene pocos colores distintivos: he buscado solo por el dorsal.', 8000);
       $('progress').hidden = true; state.busy = false;
       renderResults();
     } catch (e) {
       state.busy = false; $('progress').hidden = true;
-      if (String(e.message).startsWith('ref:')) toast('La referencia del kart ' + e.message.slice(4) + ' tiene pocos colores distintivos. Ajusta el recuadro al piloto o usa otra foto.', 8000);
+      if (String(e.message).startsWith('ref:')) toast('La foto de referencia tiene pocos colores distintivos. Ajusta el recuadro al piloto o usa otra foto.', 8000);
+      else if (e.message === 'noocr') toast('No he podido cargar el lector de dorsales. Añade una foto de tu piloto para buscar por colores.', 8000);
       else if (e.message !== 'cancel') toast('Algo ha fallado al analizar las fotos: ' + e.message, 8000);
       renderLoaded();
     }
@@ -357,7 +423,10 @@
     const t = document.createElement('span'); t.className = 'tick'; t.textContent = '✓';
     const big = document.createElement('a'); big.className = 'big'; big.textContent = 'ver'; big.href = '#'; big.target = '_blank'; big.rel = 'noopener';
     big.addEventListener('click', (e) => { e.stopPropagation(); big.href = URL.createObjectURL(it.file); });
-    b.append(im, z, name, t, big);
+    const chips = document.createElement('span'); chips.className = 'chips';
+    const mine = String(+(state.karts[state.sigKarts[k]].num || 0));
+    [...new Set((r.reads || []).map((x) => x.num))].slice(0, 4).forEach((n) => { const c = document.createElement('i'); c.textContent = n; if (n === mine) c.className = 'hit'; chips.appendChild(c); });
+    b.append(im, z, name, t, big, chips);
     b.addEventListener('click', (e) => { if (e.target === big) return; p.on = !p.on; b.setAttribute('aria-pressed', String(p.on)); countSel(); });
     return b;
   }
@@ -366,7 +435,8 @@
   function renderResults() {
     const k = state.showKart, out = state.out;
     $('results').hidden = false;
-    $('scanned').textContent = out.length + plural(out.length, ' foto analizada', ' fotos analizadas');
+    const nPlate = out.filter((r) => r.per[k].plate).length;
+    $('scanned').textContent = out.length + plural(out.length, ' foto analizada', ' fotos analizadas') + (state.ocrOn && state.karts[state.sigKarts[k]].num ? ' · dorsal ' + state.karts[state.sigKarts[k]].num + ' leído en ' + nPlate : '');
     const tabs = $('resultTabs'); tabs.innerHTML = '';
     if (state.sigKarts.length > 1) state.sigKarts.forEach((ki, j) => {
       const b = document.createElement('button'); b.className = 'tab'; b.type = 'button'; b.setAttribute('role', 'tab');
@@ -376,13 +446,14 @@
     });
     const by = { sure: [], maybe: [], no: [] };
     out.forEach((r, i) => by[r.per[k].verdict].push(i));
-    ['maybe', 'sure'].forEach((v) => by[v].sort((a, b) => out[b].per[k].score - out[a].per[k].score));
+    const rank = (i) => (out[i].per[k].plate ? 2 : 0) + out[i].per[k].score;
+    ['maybe', 'sure'].forEach((v) => by[v].sort((a, b) => rank(b) - rank(a)));
     const fill = (id, list) => { const g = $(id); g.innerHTML = ''; const f = document.createDocumentFragment(); list.forEach((i) => f.appendChild(shot(i, k))); g.appendChild(f); };
     fill('gridSure', by.sure); fill('gridMaybe', by.maybe); fill('gridNo', by.no);
     $('nSure').textContent = by.sure.length; $('nMaybe').textContent = by.maybe.length; $('nNo').textContent = by.no.length;
     $('emptySure').hidden = by.sure.length > 0;
     const w = $('warn');
-    if (out.length >= 12 && by.sure.length > out.length * 0.35) {
+    if (state.colorOn[k] && out.length >= 12 && by.sure.length > out.length * 0.35) {
       w.hidden = false;
       w.textContent = 'Han salido demasiadas "seguras": la referencia no distingue bien a tu piloto. Ajusta el recuadro solo al piloto o usa una foto con más luz, y vuelve a buscar.';
     } else w.hidden = true;

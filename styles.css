@@ -130,6 +130,9 @@ button, input { font: inherit; color: inherit; }
 .grid-small .shot img.zoom { display: none; }
 .shot .name { position: absolute; left: 8px; top: 6px; font-size: 12px; color: var(--paint); text-shadow: 0 1px 3px #000; }
 .shot .tick { position: absolute; left: 8px; bottom: 8px; width: 34px; height: 34px; border-radius: 50%; border: 3px solid var(--paint); background: rgba(36, 39, 44, 0.55); display: grid; place-items: center; color: transparent; font-weight: 700; font-size: 20px; line-height: 1; }
+.shot .chips { position: absolute; left: 50px; bottom: 10px; display: flex; gap: 4px; }
+.shot .chips i { font-family: var(--display); font-style: normal; font-weight: 800; font-size: 17px; line-height: 1; padding: 4px 7px 3px; border-radius: 7px; background: var(--paint); color: var(--tarmac); border: 2px solid var(--tarmac); }
+.shot .chips i.hit { background: var(--plate); }
 .shot[aria-pressed="true"] { outline-color: var(--pit); }
 .shot[aria-pressed="true"] img.full { opacity: 1; }
 .shot[aria-pressed="true"] .tick { background: var(--pit); color: var(--paint); }
