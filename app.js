@@ -222,34 +222,19 @@
   async function fullPhoto(it) { return it.original ? await it.original() : it.file; }
   /* Abre un zip según va llegando (del disco o de un enlace) sin esperar a tenerlo entero. */
   async function addZipStream(stream, onBytes) {
-    await new Promise((resolve, reject) => {
-      const unz = new fflate.Unzip();
-      unz.register(fflate.UnzipInflate);
-      let pending = 0, ended = false;
-      const maybeDone = () => { if (ended && pending === 0) resolve(); };
-      unz.onfile = (f) => {
-        const base = f.name.split('/').pop();
-        if (f.name.includes('__MACOSX') || base.startsWith('.') || !IMG_RE.test(base)) return;
-        const chunks = []; pending++;
-        f.ondata = (err, dat, final) => {
-          if (err) { reject(err); return; }
-          chunks.push(dat.slice());
-          if (final) { addFile(new File(chunks, base, { type: 'image/jpeg' }), base); pending--; maybeDone(); }
-        };
-        f.start();
-      };
-      (async () => {
-        try {
-          const reader = stream.getReader(); let got = 0;
-          for (;;) {
-            if (state.cancel) { try { reader.cancel(); } catch (e) { /* ya cerrado */ } throw new Error('cancel'); }
-            const { done, value } = await reader.read(); if (done) break;
-            got += value.length; unz.push(value, false); if (onBytes) onBytes(got);
-          }
-          unz.push(new Uint8Array(0), true); ended = true; maybeDone();
-        } catch (e) { reject(e); }
-      })();
+    const zs = new KRTZip.ZipStream((name) => {
+      const base = name.split('/').pop();
+      if (name.includes('__MACOSX') || base.startsWith('.') || !IMG_RE.test(base)) return null;
+      const chunks = [];
+      return { data: (d) => chunks.push(d), end: () => addFile(new File(chunks, base, { type: 'image/jpeg' }), base) };
     });
+    const reader = stream.getReader(); let got = 0;
+    for (;;) {
+      if (state.cancel) { try { reader.cancel(); } catch (e) { /* ya cerrado */ } throw new Error('cancel'); }
+      const { done, value } = await reader.read();
+      if (done) { zs.push(null, true); break; }
+      got += value.length; zs.push(value, false); if (onBytes) onBytes(got);
+    }
   }
   async function addZip(file) {
     toast('Abriendo ' + file.name + '…', 60000);
