@@ -136,7 +136,8 @@
       }
     }
     let best = { score: 0, x: 0, y: 0, w: 0, h: 0 };
-    for (const f of [0.025, 0.033, 0.045, 0.06, 0.08, 0.11, 0.15, 0.2, 0.28, 0.4, 0.55]) {
+    // de grande a pequeño: a igual puntuación se queda con el recuadro mayor (el piloto entero)
+    for (const f of [0.55, 0.4, 0.28, 0.2, 0.15, 0.11, 0.08, 0.06, 0.045, 0.033, 0.025]) {
       const ww = Math.max(9, Math.round(W * f)), hh = Math.round(ww * sig.aspect);
       if (hh > H || hh < 6) continue;
       const st = Math.max(2, Math.round(ww / 6));
@@ -151,7 +152,7 @@
           if (p === 0) break;
         }
         const s = Math.pow(p, 1 / E);
-        if (s > best.score) best = { score: s, x: x / W, y: y / H, w: ww / W, h: hh / H };
+        if (s > best.score + 1e-6) best = { score: s, x: x / W, y: y / H, w: ww / W, h: hh / H };
       }
     }
     return best;

@@ -13,9 +13,11 @@ Todo se procesa en tu navegador: ninguna foto se sube a ningún servidor.
 
 Combina dos pistas:
 
-- **Dorsal.** Localiza las placas amarillas de cada foto y lee el número. Si lee
-  el tuyo, la foto va a "Seguras". Solo funciona cuando la placa se ve de cerca y
-  de frente; cada foto muestra los dorsales que ha leído.
+- **Dorsal.** Busca las placas de dos maneras: por su color amarillo en toda la
+  foto y, alrededor de donde ha encontrado al piloto, con un detector de texto.
+  Cada placa la leen dos motores (Tesseract y PaddleOCR) y el número solo se da
+  por bueno cuando varias lecturas coinciden. Si lee el tuyo, la foto va a
+  "Seguras". Cada foto muestra los dorsales leídos.
 - **Colores del piloto.** Aprende los colores del piloto en la foto de referencia
   (mono, casco) y en qué franja del cuerpo aparece cada uno, y busca esa misma
   combinación en cada foto. Encuentra las fotos donde el dorsal no se lee.
@@ -25,7 +27,10 @@ se proponen como dudosas. Puedes buscar solo con el dorsal, solo con la foto de
 referencia o con las dos cosas (lo recomendable).
 
 La lectura de dorsales usa [Tesseract.js](https://github.com/naptha/tesseract.js)
-(Apache-2.0), incluido en `vendor/`.
+(Apache-2.0), [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) (MIT) y
+los modelos PP-OCRv4 de [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR)
+(Apache-2.0), todos incluidos en `vendor/`. La primera búsqueda descarga unos
+35 MB; después quedan guardados en el navegador.
 
 ## Pendiente
 

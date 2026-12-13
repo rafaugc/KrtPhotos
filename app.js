@@ -50,24 +50,11 @@
   }
   const tick = () => new Promise((r) => setTimeout(r, 0));
 
-  /* ---------- lector de dorsales (Tesseract, en el propio navegador) ---------- */
-  let ocrP = null;
-  function getOcr() {
-    if (ocrP) return ocrP;
-    ocrP = (async () => {
-      if (!window.Tesseract || location.protocol === 'file:') return null;
-      try {
-        const abs = (p) => new URL(p, location.href).href;
-        const w = await Tesseract.createWorker('eng', 1, { workerPath: abs('vendor/worker.min.js'), corePath: abs('vendor/'), langPath: abs('vendor/lang'), gzip: true });
-        await w.setParameters({ tessedit_char_whitelist: '0123456789', tessedit_pageseg_mode: '7' });
-        return w;
-      } catch (e) { console.warn('OCR no disponible', e); return null; }
-    })();
-    return ocrP;
-  }
+  /* ---------- lectores de dorsal (ocr.js) ---------- */
   const plateC = document.createElement('canvas'), digitC = document.createElement('canvas'), readC = document.createElement('canvas');
-  /* Lee los dorsales visibles en una foto. src = foto a tamaño completo; img = la misma a tamaño de análisis. */
-  async function readPlates(ocr, src, img) {
+  /* Lee los dorsales visibles en una foto. src = foto a tamaño completo; img = la misma a tamaño de análisis;
+     wins = recuadros de piloto alrededor de los que buscar con el detector de texto. */
+  async function readPlates(L, src, img, wins) {
     const sw = src.width || src.naturalWidth, sh = src.height || src.naturalHeight, reads = [];
     for (const p of KRT.findPlates(img, 10)) {
       const cw = Math.max(1, Math.round(p.w * sw)), ch = Math.max(1, Math.round(p.h * sh));
@@ -85,11 +72,11 @@
       readC.width = rw + 32; readC.height = rh + 32;
       const rc = readC.getContext('2d'); rc.fillStyle = '#fff'; rc.fillRect(0, 0, readC.width, readC.height);
       rc.drawImage(digitC, 16, 16, rw, rh);
-      try {
-        const r = await ocr.recognize(readC);
-        const num = String(r.data.text || '').replace(/\D/g, '');
-        if (num && num.length <= 3 && r.data.confidence >= 60) reads.push({ num: String(+num), conf: r.data.confidence, x: p.x, y: p.y, w: p.w, h: p.h });
-      } catch (e) { /* placa ilegible */ }
+      const r = await KRTOCR.readPlate(L, plateC, readC);
+      if (r) reads.push({ num: r.num, conf: r.conf, x: p.x, y: p.y, w: p.w, h: p.h });
+    }
+    for (const w of wins || []) {
+      try { for (const r of await KRTOCR.readNearPilot(L, src, w)) if (!reads.some((q) => q.num === r.num)) reads.push(r); } catch (e) { /* sin detector */ }
     }
     return reads;
   }
@@ -341,7 +328,7 @@
       }
       const wantOcr = idxs.some((ki) => state.karts[ki].num);
       let ocr = null;
-      if (wantOcr) { setProgress(0.08, 'Preparando el lector de dorsales…'); ocr = await getOcr(); }
+      if (wantOcr) { setProgress(0.08, 'Preparando los lectores de dorsal (la primera vez tarda más)…'); const L = await KRTOCR.init((t) => setProgress(0.08, t)); ocr = L.tess || L.rec ? L : null; }
       if (wantOcr && !ocr && sigs.every((s) => !s)) throw new Error('noocr');
       state.active = keepActive; await renderKart();
       // 3. foto a foto
@@ -356,7 +343,7 @@
           const img = ctx.getImageData(0, 0, work.width, work.height);
           const map = KRT.binMap(img);
           rec.per = sigs.map((s) => (s ? KRT.scanMap(map, work.width, work.height, s) : { score: 0, x: 0, y: 0, w: 0, h: 0 }));
-          rec.reads = ocr ? await readPlates(ocr, src, img) : [];
+          rec.reads = ocr ? await readPlates(ocr, src, img, rec.per.filter((p) => p.score >= 0.6)) : [];
           rec.per.forEach((p, k) => {
             const num = state.karts[idxs[k]].num, hit = num && rec.reads.find((r) => r.num === String(+num));
             if (!hit) return;
