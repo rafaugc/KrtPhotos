@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>KrtPhotos</title>
+<meta name="description" content="Encuentra las fotos de tu kart en la carpeta de la carrera.">
+<meta name="theme-color" content="#24272C">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='6' y='10' width='52' height='44' rx='12' fill='%23FFD400' stroke='%2324272C' stroke-width='5'/%3E%3Ctext x='32' y='44' font-family='Arial' font-weight='900' font-size='28' text-anchor='middle' fill='%2324272C'%3EK%3C/text%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Saira:wght@400;500;600&family=Saira+Condensed:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="kerb" aria-hidden="true"></div>
+
+<header class="top">
+  <a class="brand" href="./" aria-label="KrtPhotos, inicio"><span class="brand-plate">Krt</span><span class="brand-word">Photos</span></a>
+  <p class="top-note">Las fotos no salen de tu dispositivo.</p>
+</header>
+
+<main class="layout">
+
+  <!-- Columna del kart: dorsal + piloto de referencia -->
+  <aside class="pit" aria-label="Tu kart">
+    <div id="kartTabs" class="kart-tabs" role="tablist"></div>
+
+    <div class="plate-wrap">
+      <label class="plate" for="num">
+        <input id="num" class="plate-num" inputmode="numeric" pattern="[0-9]*" maxlength="3" placeholder="25" autocomplete="off" aria-label="Dorsal del kart">
+      </label>
+      <p class="plate-hint">Escribe tu dorsal</p>
+    </div>
+
+    <div class="ref">
+      <div id="refEmpty" class="ref-empty" tabindex="0" role="button" aria-label="Añadir foto de referencia">
+        <strong>Pega una foto de tu piloto</strong>
+        <span>Cmd+V, arrástrala aquí o toca para elegirla</span>
+      </div>
+      <div id="refStage" class="ref-stage" hidden>
+        <canvas id="refCanvas"></canvas>
+        <div id="refBox" class="ref-box"></div>
+      </div>
+      <p id="refHelp" class="ref-help" hidden>Arrastra un recuadro ajustado sobre el piloto, del casco a las rodillas.</p>
+      <div id="refActions" class="ref-actions" hidden>
+        <div id="swatches" class="swatches" aria-label="Colores que buscará"></div>
+        <button id="refChange" class="link-btn" type="button">Cambiar foto</button>
+      </div>
+      <input id="refFile" type="file" accept="image/*" hidden>
+    </div>
+
+    <button id="addKart" class="link-btn add-kart" type="button">Añadir otro kart</button>
+  </aside>
+
+  <!-- Columna de las fotos -->
+  <section class="track" aria-label="Fotos">
+
+    <div id="drop" class="drop">
+      <h1>Encuentra las fotos de tu kart</h1>
+      <p class="drop-lead">Arrastra aquí la carpeta de la carrera, un zip o las fotos sueltas.</p>
+      <div class="drop-actions">
+        <button id="pickFolder" class="btn" type="button">Elegir carpeta</button>
+        <button id="pickFiles" class="btn btn-quiet" type="button">Elegir fotos o zip</button>
+      </div>
+      <p class="drop-foot">¿Están en Dropbox o Drive? Descarga la carpeta desde allí y arrástrala. El enlace directo llegará en la siguiente versión.</p>
+      <input id="folderInput" type="file" webkitdirectory multiple hidden>
+      <input id="filesInput" type="file" accept="image/*,.zip,application/zip" multiple hidden>
+    </div>
+
+    <div id="loaded" class="loaded" hidden>
+      <div class="loaded-line">
+        <p><strong id="countPhotos">0</strong> <span id="countLabel">fotos cargadas</span></p>
+        <button id="clearPhotos" class="link-btn" type="button">Cambiar fotos</button>
+      </div>
+      <button id="go" class="btn btn-go" type="button" disabled>Buscar mi kart</button>
+      <p id="goHint" class="go-hint"></p>
+    </div>
+
+    <div id="progress" class="progress" hidden>
+      <div class="lap"><div id="lapBar" class="lap-bar"></div></div>
+      <p id="progressText">Preparando…</p>
+      <button id="cancel" class="link-btn" type="button">Cancelar</button>
+    </div>
+
+    <div id="results" hidden>
+      <div class="again">
+        <p id="scanned"></p>
+        <button id="rerun" class="link-btn" type="button">Volver a buscar</button>
+        <button id="newPhotos" class="link-btn" type="button">Cambiar fotos</button>
+      </div>
+      <div id="warn" class="warn" hidden></div>
+      <div id="resultTabs" class="kart-tabs result-tabs" role="tablist"></div>
+
+      <section class="group group-sure">
+        <header><h2>Seguras</h2><span id="nSure" class="count">0</span><button class="link-btn" data-all="sure" type="button">Quitar todas</button></header>
+        <p id="emptySure" class="empty" hidden>Ninguna foto coincide con claridad. Mira las dudosas o prueba con otra foto de referencia.</p>
+        <div id="gridSure" class="grid"></div>
+      </section>
+
+      <section class="group group-maybe">
+        <header><h2>Dudosas</h2><span id="nMaybe" class="count">0</span><span class="group-note">Toca las que sean tuyas</span></header>
+        <div id="gridMaybe" class="grid"></div>
+      </section>
+
+      <details class="group group-no">
+        <summary><h2>Descartadas</h2><span id="nNo" class="count">0</span></summary>
+        <div id="gridNo" class="grid grid-small"></div>
+      </details>
+
+      <div class="savebar">
+        <p><strong id="nSel">0</strong> fotos elegidas</p>
+        <div class="savebar-actions">
+          <button id="saveShare" class="btn btn-quiet" type="button" hidden>Compartir</button>
+          <button id="saveFolder" class="btn btn-quiet" type="button" hidden>Guardar en una carpeta</button>
+          <button id="saveZip" class="btn" type="button">Descargar zip</button>
+        </div>
+      </div>
+    </div>
+
+  </section>
+</main>
+
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+<script src="fflate.js"></script>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

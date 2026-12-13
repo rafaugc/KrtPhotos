@@ -1,0 +1,455 @@
+/* KrtPhotos — pantallas. El reconocimiento está en engine.js. */
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const IMG_RE = /\.(jpe?g|png|webp)$/i;
+  const ANALYSIS_W = 1280, THUMB_W = 480, REF_W = 480;
+  const STORE = 'krtphotos.karts.v1';
+
+  const state = {
+    karts: [{ num: '', ref: null, box: null }],
+    active: 0,          // kart que se está editando
+    items: [],          // {name, file, time}
+    out: null,          // resultados: [{thumb, per:[{score,x,y,w,h,verdict,on}]}]
+    showKart: 0,        // kart cuyos resultados se ven
+    sigKarts: [],       // índices de karts que entraron en la búsqueda
+    busy: false, cancel: false,
+  };
+  window.__krt = state;
+
+  /* ---------- utilidades ---------- */
+  let toastT;
+  function toast(msg, ms) {
+    const t = $('toast'); t.textContent = msg; t.hidden = false;
+    clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), ms || 4200);
+  }
+  const plural = (n, one, many) => (n === 1 ? one : many);
+  function timeOf(name, file) {
+    const m = name.match(/(\d{4})(\d{2})(\d{2})[_-]?(\d{2})(\d{2})(\d{2})/);
+    if (m) return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) / 1000;
+    return file && file.lastModified ? file.lastModified / 1000 : NaN;
+  }
+  async function decode(file) {
+    if (window.createImageBitmap) {
+      try { return await createImageBitmap(file); } catch (e) { /* cae al método clásico */ }
+    }
+    return await new Promise((res, rej) => {
+      const url = URL.createObjectURL(file), im = new Image();
+      im.onload = () => { URL.revokeObjectURL(url); res(im); };
+      im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('No se pudo abrir ' + file.name)); };
+      im.src = url;
+    });
+  }
+  function drawTo(canvas, src, width) {
+    const sw = src.width || src.naturalWidth, sh = src.height || src.naturalHeight;
+    const w = Math.min(width, sw), h = Math.max(1, Math.round((sh * w) / sw));
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(src, 0, 0, w, h);
+    return ctx;
+  }
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+
+  /* ---------- karts guardados ---------- */
+  function saveKarts() {
+    try { localStorage.setItem(STORE, JSON.stringify(state.karts)); } catch (e) { /* sin almacenamiento: se sigue igual */ }
+  }
+  function loadKarts() {
+    try {
+      const k = JSON.parse(localStorage.getItem(STORE) || 'null');
+      if (Array.isArray(k) && k.length) state.karts = k.map((x) => ({ num: String(x.num || ''), ref: x.ref || null, box: x.box || null }));
+    } catch (e) { /* se empieza de cero */ }
+  }
+
+  /* ---------- columna del kart ---------- */
+  const refCanvas = $('refCanvas');
+  function kart() { return state.karts[state.active]; }
+
+  function renderKartTabs() {
+    const el = $('kartTabs'); el.innerHTML = '';
+    if (state.karts.length < 2) return;
+    state.karts.forEach((k, i) => {
+      const b = document.createElement('button');
+      b.className = 'tab'; b.type = 'button'; b.setAttribute('role', 'tab');
+      b.setAttribute('aria-selected', String(i === state.active));
+      b.textContent = k.num || '?';
+      b.onclick = () => { state.active = i; renderKart(); };
+      el.appendChild(b);
+    });
+  }
+
+  async function renderKart() {
+    renderKartTabs();
+    const k = kart();
+    $('num').value = k.num;
+    const has = !!k.ref;
+    $('refEmpty').hidden = has; $('refStage').hidden = !has; $('refHelp').hidden = !has; $('refActions').hidden = !has;
+    if (has) {
+      const im = new Image();
+      await new Promise((r) => { im.onload = r; im.onerror = r; im.src = k.ref; });
+      drawTo(refCanvas, im, REF_W);
+      if (!k.box) k.box = { x: 0.3, y: 0.15, w: 0.4, h: 0.6 };
+      paintBox(); paintSwatches();
+    }
+    updateGo();
+  }
+
+  function paintBox() {
+    const b = kart().box, el = $('refBox');
+    if (!b) { el.style.display = 'none'; return; }
+    el.style.display = 'block';
+    el.style.left = b.x * 100 + '%'; el.style.top = b.y * 100 + '%';
+    el.style.width = b.w * 100 + '%'; el.style.height = b.h * 100 + '%';
+  }
+
+  function refImageData() {
+    return refCanvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, refCanvas.width, refCanvas.height);
+  }
+
+  function paintSwatches() {
+    const el = $('swatches'); el.innerHTML = '';
+    const k = kart(); if (!k.ref || !k.box) return;
+    const sig = KRT.learn(refImageData(), null, k.box);
+    (sig.families || []).forEach((f) => {
+      const i = document.createElement('i'); i.style.background = 'hsl(' + f.hue + ' 85% 50%)'; el.appendChild(i);
+    });
+    el.title = sig.usable ? 'Colores que buscará' : 'Pocos colores distintivos: ajusta el recuadro';
+  }
+
+  async function setRef(file) {
+    if (!file || !/^image\//.test(file.type || 'image/')) { toast('Eso no parece una imagen.'); return; }
+    try {
+      const src = await decode(file);
+      const c = document.createElement('canvas'); drawTo(c, src, REF_W);
+      const k = kart(); k.ref = c.toDataURL('image/jpeg', 0.86); k.box = null;
+      saveKarts(); await renderKart();
+    } catch (e) { toast('No he podido abrir esa imagen. Prueba con un JPG o PNG.'); }
+  }
+
+  // recuadro del piloto
+  (function boxDrag() {
+    const stage = $('refStage'); let start = null;
+    const pos = (ev) => { const r = stage.getBoundingClientRect(); return { x: Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (ev.clientY - r.top) / r.height)) }; };
+    stage.addEventListener('pointerdown', (ev) => { start = pos(ev); stage.setPointerCapture(ev.pointerId); ev.preventDefault(); });
+    stage.addEventListener('pointermove', (ev) => {
+      if (!start) return; const p = pos(ev);
+      kart().box = { x: Math.min(start.x, p.x), y: Math.min(start.y, p.y), w: Math.abs(p.x - start.x), h: Math.abs(p.y - start.y) };
+      paintBox();
+    });
+    const end = () => {
+      if (!start) return; start = null;
+      const b = kart().box;
+      if (!b || b.w < 0.05 || b.h < 0.05) { kart().box = { x: 0.3, y: 0.15, w: 0.4, h: 0.6 }; paintBox(); toast('Recuadro demasiado pequeño: arrastra del casco a las rodillas.'); }
+      paintSwatches(); saveKarts();
+    };
+    stage.addEventListener('pointerup', end); stage.addEventListener('pointercancel', end);
+  })();
+
+  $('num').addEventListener('input', (e) => {
+    e.target.value = e.target.value.replace(/\D/g, '').slice(0, 3);
+    kart().num = e.target.value; saveKarts(); renderKartTabs(); updateGo();
+  });
+  $('refEmpty').addEventListener('click', () => $('refFile').click());
+  $('refEmpty').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('refFile').click(); } });
+  $('refChange').addEventListener('click', () => $('refFile').click());
+  $('refFile').addEventListener('change', (e) => { if (e.target.files[0]) setRef(e.target.files[0]); e.target.value = ''; });
+  $('addKart').addEventListener('click', () => {
+    if (state.karts.length >= 6) { toast('Máximo 6 karts a la vez.'); return; }
+    state.karts.push({ num: '', ref: null, box: null }); state.active = state.karts.length - 1; saveKarts(); renderKart(); $('num').focus();
+  });
+  document.addEventListener('paste', (e) => {
+    const f = [...(e.clipboardData ? e.clipboardData.files : [])].find((x) => /^image\//.test(x.type));
+    if (f) { e.preventDefault(); setRef(f); }
+  });
+  ['dragover', 'dragleave', 'drop'].forEach((t) => $('refEmpty').addEventListener(t, (e) => {
+    e.preventDefault(); e.stopPropagation();
+    $('refEmpty').classList.toggle('over', t === 'dragover');
+    if (t === 'drop' && e.dataTransfer.files[0]) setRef(e.dataTransfer.files[0]);
+  }));
+
+  /* ---------- carga de fotos ---------- */
+  function addFile(file, name) {
+    name = (name || file.name || '').split('/').pop();
+    if (!IMG_RE.test(name) || name.startsWith('.')) return;
+    state.items.push({ name, file, time: timeOf(name, file) });
+  }
+  async function addZip(file) {
+    toast('Abriendo ' + file.name + '…', 60000);
+    await new Promise((resolve, reject) => {
+      const unz = new fflate.Unzip();
+      unz.register(fflate.UnzipInflate);
+      let pending = 0, ended = false;
+      const maybeDone = () => { if (ended && pending === 0) resolve(); };
+      unz.onfile = (f) => {
+        const base = f.name.split('/').pop();
+        if (f.name.includes('__MACOSX') || base.startsWith('.') || !IMG_RE.test(base)) return;
+        const chunks = []; pending++;
+        f.ondata = (err, dat, final) => {
+          if (err) { reject(err); return; }
+          chunks.push(dat.slice());
+          if (final) { addFile(new File(chunks, base, { type: 'image/jpeg' }), base); pending--; maybeDone(); }
+        };
+        f.start();
+      };
+      (async () => {
+        try {
+          const reader = file.stream().getReader();
+          for (;;) { const { done, value } = await reader.read(); if (done) break; unz.push(value, false); }
+          unz.push(new Uint8Array(0), true); ended = true; maybeDone();
+        } catch (e) { reject(e); }
+      })();
+    });
+  }
+  async function walkEntry(entry, out) {
+    if (entry.isFile) { await new Promise((res) => entry.file((f) => { out.push(f); res(); }, () => res())); return; }
+    if (entry.isDirectory) {
+      const rd = entry.createReader();
+      for (;;) {
+        const batch = await new Promise((res) => rd.readEntries(res, () => res([])));
+        if (!batch.length) break;
+        for (const e of batch) await walkEntry(e, out);
+      }
+    }
+  }
+  async function takeFiles(files) {
+    const before = state.items.length;
+    try {
+      for (const f of files) {
+        if (/\.zip$/i.test(f.name)) await addZip(f); else addFile(f);
+      }
+    } catch (e) { toast('No he podido abrir el zip. Descomprímelo y arrastra la carpeta.'); }
+    state.items.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    const added = state.items.length - before;
+    if (!added) toast('No he encontrado fotos ahí (JPG, PNG o WebP).');
+    else $('toast').hidden = true;
+    renderLoaded();
+  }
+  function renderLoaded() {
+    const n = state.items.length;
+    $('drop').hidden = n > 0; $('loaded').hidden = n === 0 || state.busy || !!state.out;
+    $('countPhotos').textContent = n; $('countLabel').textContent = plural(n, 'foto cargada', 'fotos cargadas');
+    updateGo();
+  }
+  function readyKarts() { return state.karts.map((k, i) => (k.ref && k.box ? i : -1)).filter((i) => i >= 0); }
+  function updateGo() {
+    const ok = state.items.length > 0 && readyKarts().length > 0;
+    $('go').disabled = !ok;
+    $('go').textContent = readyKarts().length > 1 ? 'Buscar mis karts' : 'Buscar mi kart';
+    $('goHint').textContent = ok ? '' : state.items.length ? 'Falta la foto de referencia de tu piloto (columna del dorsal).' : '';
+  }
+
+  $('pickFolder').addEventListener('click', () => $('folderInput').click());
+  $('pickFiles').addEventListener('click', () => $('filesInput').click());
+  $('folderInput').addEventListener('change', (e) => { takeFiles([...e.target.files]); e.target.value = ''; });
+  $('filesInput').addEventListener('change', (e) => { takeFiles([...e.target.files]); e.target.value = ''; });
+  const drop = $('drop');
+  ['dragover', 'dragleave', 'drop'].forEach((t) => drop.addEventListener(t, async (e) => {
+    e.preventDefault(); drop.classList.toggle('over', t === 'dragover');
+    if (t !== 'drop') return;
+    const out = [];
+    const entries = [...(e.dataTransfer.items || [])].map((i) => (i.webkitGetAsEntry ? i.webkitGetAsEntry() : null)).filter(Boolean);
+    if (entries.length) for (const en of entries) await walkEntry(en, out); else out.push(...e.dataTransfer.files);
+    takeFiles(out);
+  }));
+  window.addEventListener('dragover', (e) => e.preventDefault());
+  window.addEventListener('drop', (e) => e.preventDefault());
+  $('clearPhotos').addEventListener('click', resetPhotos);
+  function dropResults() {
+    if (state.out) state.out.forEach((o) => { if (o.thumb) URL.revokeObjectURL(o.thumb); (o.zoom || []).forEach((u) => u && URL.revokeObjectURL(u)); });
+    state.out = null; $('results').hidden = true;
+  }
+  function resetPhotos() { dropResults(); state.items = []; renderLoaded(); }
+  $('newPhotos').addEventListener('click', resetPhotos);
+  $('rerun').addEventListener('click', () => { dropResults(); run(); });
+
+  /* ---------- búsqueda ---------- */
+  function setProgress(frac, text) { $('lapBar').style.width = Math.round(frac * 100) + '%'; $('progressText').textContent = text; }
+
+  async function run() {
+    const idxs = readyKarts();
+    if (!idxs.length || !state.items.length || state.busy) return;
+    state.busy = true; state.cancel = false;
+    $('loaded').hidden = true; $('results').hidden = true; $('progress').hidden = false;
+    const work = document.createElement('canvas'), small = document.createElement('canvas'), thumbC = document.createElement('canvas'), zoomC = document.createElement('canvas');
+    try {
+      // 1. colores corrientes de la carpeta (muestra repartida)
+      const items = state.items, N = items.length;
+      const bg = KRT.makeBackground();
+      const step = Math.max(1, Math.floor(N / 40));
+      for (let i = 0, d = 0; i < N; i += step, d++) {
+        if (state.cancel) throw new Error('cancel');
+        setProgress(0.08 * (i / N), 'Mirando la carpeta…');
+        try { const src = await decode(items[i].file); const ctx = drawTo(small, src, 320); if (src.close) src.close(); KRT.addToBackground(bg, KRT.binMap(ctx.getImageData(0, 0, small.width, small.height))); } catch (e) { /* foto ilegible: se salta */ }
+        if (d % 4 === 0) await tick();
+      }
+      // 2. firma de cada piloto
+      const sigs = [];
+      const keepActive = state.active;
+      for (const ki of idxs) {
+        state.active = ki; await renderKart();
+        const sig = KRT.learn(refImageData(), bg, state.karts[ki].box);
+        if (!sig.usable) { state.active = ki; throw new Error('ref:' + (state.karts[ki].num || '?')); }
+        sigs.push(sig);
+      }
+      state.active = keepActive; await renderKart();
+      // 3. foto a foto
+      const out = [];
+      for (let i = 0; i < N; i++) {
+        if (state.cancel) throw new Error('cancel');
+        setProgress(0.08 + 0.92 * (i / N), 'Foto ' + (i + 1) + ' de ' + N);
+        const rec = { thumb: null, per: sigs.map(() => ({ score: 0, x: 0, y: 0, w: 0, h: 0 })) };
+        try {
+          const src = await decode(items[i].file);
+          const ctx = drawTo(work, src, ANALYSIS_W);
+          const map = KRT.binMap(ctx.getImageData(0, 0, work.width, work.height));
+          rec.per = sigs.map((s) => KRT.scanMap(map, work.width, work.height, s));
+          rec.zoom = [];
+          for (const p of rec.per) {
+            if (!p.w) { rec.zoom.push(null); continue; }
+            const W = work.width, H = work.height, side = Math.max(p.w * W, p.h * H) * 1.9;
+            zoomC.width = zoomC.height = 200;
+            const zc = zoomC.getContext('2d'); zc.fillStyle = '#24272C'; zc.fillRect(0, 0, 200, 200);
+            zc.drawImage(work, (p.x + p.w / 2) * W - side / 2, (p.y + p.h / 2) * H - side / 2, side, side, 0, 0, 200, 200);
+            rec.zoom.push(URL.createObjectURL(await new Promise((r) => zoomC.toBlob(r, 'image/jpeg', 0.8))));
+          }
+          drawTo(thumbC, work, THUMB_W);
+          const blob = await new Promise((r) => thumbC.toBlob(r, 'image/jpeg', 0.74));
+          rec.thumb = URL.createObjectURL(blob);
+          if (src.close) src.close();
+        } catch (e) { rec.bad = true; }
+        out.push(rec);
+        if (i % 2 === 0) await tick();
+      }
+      // 4. veredictos; una foto pegada en el tiempo a una segura pasa a dudosa
+      sigs.forEach((_, k) => {
+        out.forEach((r) => { r.per[k].verdict = KRT.verdict(r.per[k].score); });
+        const sureTimes = out.map((r, i) => (r.per[k].verdict === 'sure' ? items[i].time : NaN)).filter((t) => !isNaN(t));
+        out.forEach((r, i) => {
+          const p = r.per[k];
+          if (p.verdict === 'no' && p.score >= 0.25 && sureTimes.some((t) => Math.abs(t - items[i].time) <= 2)) p.verdict = 'maybe';
+          p.on = p.verdict === 'sure';
+        });
+      });
+      state.out = out; state.sigKarts = idxs; state.showKart = 0;
+      $('progress').hidden = true; state.busy = false;
+      renderResults();
+    } catch (e) {
+      state.busy = false; $('progress').hidden = true;
+      if (String(e.message).startsWith('ref:')) toast('La referencia del kart ' + e.message.slice(4) + ' tiene pocos colores distintivos. Ajusta el recuadro al piloto o usa otra foto.', 8000);
+      else if (e.message !== 'cancel') toast('Algo ha fallado al analizar las fotos: ' + e.message, 8000);
+      renderLoaded();
+    }
+  }
+  $('go').addEventListener('click', run);
+  $('cancel').addEventListener('click', () => { state.cancel = true; });
+
+  /* ---------- resultados ---------- */
+  function shot(i, k) {
+    const it = state.items[i], r = state.out[i], p = r.per[k];
+    const b = document.createElement('button');
+    b.className = 'shot'; b.type = 'button'; b.setAttribute('aria-pressed', String(!!p.on));
+    b.setAttribute('aria-label', it.name);
+    const im = document.createElement('img'); im.className = 'full'; im.loading = 'lazy'; im.alt = '';
+    if (r.thumb) im.src = r.thumb;
+    const z = document.createElement('img'); z.className = 'zoom'; z.loading = 'lazy'; z.alt = '';
+    if (r.zoom && r.zoom[k]) z.src = r.zoom[k]; else z.hidden = true;
+    const name = document.createElement('span'); name.className = 'name'; name.textContent = it.name;
+    const t = document.createElement('span'); t.className = 'tick'; t.textContent = '✓';
+    const big = document.createElement('a'); big.className = 'big'; big.textContent = 'ver'; big.href = '#'; big.target = '_blank'; big.rel = 'noopener';
+    big.addEventListener('click', (e) => { e.stopPropagation(); big.href = URL.createObjectURL(it.file); });
+    b.append(im, z, name, t, big);
+    b.addEventListener('click', (e) => { if (e.target === big) return; p.on = !p.on; b.setAttribute('aria-pressed', String(p.on)); countSel(); });
+    return b;
+  }
+  function chosen(k) { return state.out.map((r, i) => (r.per[k].on ? i : -1)).filter((i) => i >= 0); }
+  function countSel() { $('nSel').textContent = chosen(state.showKart).length; }
+  function renderResults() {
+    const k = state.showKart, out = state.out;
+    $('results').hidden = false;
+    $('scanned').textContent = out.length + plural(out.length, ' foto analizada', ' fotos analizadas');
+    const tabs = $('resultTabs'); tabs.innerHTML = '';
+    if (state.sigKarts.length > 1) state.sigKarts.forEach((ki, j) => {
+      const b = document.createElement('button'); b.className = 'tab'; b.type = 'button'; b.setAttribute('role', 'tab');
+      b.setAttribute('aria-selected', String(j === k)); b.textContent = state.karts[ki].num || '?';
+      b.onclick = () => { state.showKart = j; renderResults(); };
+      tabs.appendChild(b);
+    });
+    const by = { sure: [], maybe: [], no: [] };
+    out.forEach((r, i) => by[r.per[k].verdict].push(i));
+    ['maybe', 'sure'].forEach((v) => by[v].sort((a, b) => out[b].per[k].score - out[a].per[k].score));
+    const fill = (id, list) => { const g = $(id); g.innerHTML = ''; const f = document.createDocumentFragment(); list.forEach((i) => f.appendChild(shot(i, k))); g.appendChild(f); };
+    fill('gridSure', by.sure); fill('gridMaybe', by.maybe); fill('gridNo', by.no);
+    $('nSure').textContent = by.sure.length; $('nMaybe').textContent = by.maybe.length; $('nNo').textContent = by.no.length;
+    $('emptySure').hidden = by.sure.length > 0;
+    const w = $('warn');
+    if (out.length >= 12 && by.sure.length > out.length * 0.35) {
+      w.hidden = false;
+      w.textContent = 'Han salido demasiadas "seguras": la referencia no distingue bien a tu piloto. Ajusta el recuadro solo al piloto o usa una foto con más luz, y vuelve a buscar.';
+    } else w.hidden = true;
+    countSel();
+  }
+  document.querySelectorAll('[data-all]').forEach((b) => b.addEventListener('click', () => {
+    const k = state.showKart, v = b.dataset.all;
+    const list = state.out.filter((r) => r.per[k].verdict === v);
+    const anyOn = list.some((r) => r.per[k].on);
+    list.forEach((r) => (r.per[k].on = !anyOn));
+    b.textContent = anyOn ? 'Elegir todas' : 'Quitar todas';
+    renderResults();
+  }));
+
+  /* ---------- guardar ---------- */
+  function kartLabel() { const n = state.karts[state.sigKarts[state.showKart]].num; return 'Kart ' + (n || 'sin dorsal'); }
+  function selFiles() { return chosen(state.showKart).map((i) => state.items[i]); }
+  function needSel() { const s = selFiles(); if (!s.length) toast('Elige al menos una foto.'); return s; }
+
+  $('saveZip').addEventListener('click', async () => {
+    const sel = needSel(); if (!sel.length) return;
+    toast('Preparando el zip…', 60000);
+    try {
+      const chunks = [];
+      const done = new Promise((res, rej) => {
+        const zip = new fflate.Zip((err, chunk, final) => { if (err) rej(err); else { chunks.push(chunk); if (final) res(); } });
+        (async () => {
+          const seen = {};
+          for (const it of sel) {
+            let name = it.name; if (seen[name]) name = name.replace(/(\.\w+)$/, ' (' + seen[it.name] + ')$1'); seen[it.name] = (seen[it.name] || 0) + 1;
+            const f = new fflate.ZipPassThrough(kartLabel() + '/' + name);
+            zip.add(f); f.push(new Uint8Array(await it.file.arrayBuffer()), true);
+          }
+          zip.end();
+        })().catch(rej);
+      });
+      await done;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob(chunks, { type: 'application/zip' }));
+      a.download = kartLabel() + ' - KrtPhotos.zip';
+      document.body.appendChild(a); a.click(); a.remove();
+      toast(sel.length + plural(sel.length, ' foto descargada', ' fotos descargadas') + ' en un zip.');
+    } catch (e) { toast('No he podido crear el zip: ' + e.message, 8000); }
+  });
+
+  if (window.showDirectoryPicker) {
+    $('saveFolder').hidden = false;
+    $('saveFolder').addEventListener('click', async () => {
+      const sel = needSel(); if (!sel.length) return;
+      try {
+        const root = await window.showDirectoryPicker({ mode: 'readwrite' });
+        const dir = await root.getDirectoryHandle(kartLabel(), { create: true });
+        for (const it of sel) { const fh = await dir.getFileHandle(it.name, { create: true }); const w = await fh.createWritable(); await w.write(it.file); await w.close(); }
+        toast(sel.length + plural(sel.length, ' foto guardada', ' fotos guardadas') + ' en la carpeta "' + kartLabel() + '".');
+      } catch (e) { if (e.name !== 'AbortError') toast('No he podido guardar en esa carpeta: ' + e.message, 8000); }
+    });
+  }
+  if (navigator.canShare && /iPhone|iPad|Android/i.test(navigator.userAgent)) {
+    $('saveShare').hidden = false;
+    $('saveShare').addEventListener('click', async () => {
+      const sel = needSel(); if (!sel.length) return;
+      const files = sel.map((it) => new File([it.file], it.name, { type: it.file.type || 'image/jpeg' }));
+      if (!navigator.canShare({ files })) { toast('Este dispositivo no deja compartir tantas fotos a la vez. Usa "Descargar zip".'); return; }
+      try { await navigator.share({ files, title: kartLabel() }); } catch (e) { /* cancelado */ }
+    });
+  }
+
+  /* ---------- arranque ---------- */
+  loadKarts(); renderKart(); renderLoaded();
+})();
