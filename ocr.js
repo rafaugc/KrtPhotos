@@ -95,7 +95,8 @@
     return boxes;
   }
 
-  const norm = (s) => (s && s.length <= 3 ? String(+s) : '');
+  // los karts de alquiler llevan una o dos cifras; tres cifras casi siempre es una lectura falsa
+  const norm = (s) => (s && s.length <= 2 ? String(+s) : '');
 
   /* Lee una placa ya localizada. color = recorte en color; bin = dígitos en negro sobre blanco.
      Devuelve {num, conf, votes} o null. Hace falta que coincidan dos lecturas. */

@@ -282,7 +282,7 @@
 
 
   /* Umbrales medidos con la carpeta de Henakart del 13-12-2026 (211 fotos). */
-  const SURE = 0.9, MAYBE = 0.65;
+  const SURE = 0.9, MAYBE = 0.8;
   function verdict(score) { return score >= SURE ? 'sure' : score >= MAYBE ? 'maybe' : 'no'; }
 
   root.KRT = { bin, binMap, makeBackground, addToBackground, learn, scanMap, scan, verdict, findPlates, digitImage, SURE, MAYBE, NB };

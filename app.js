@@ -40,12 +40,24 @@
       im.src = url;
     });
   }
+  const stepA = document.createElement('canvas'), stepB = document.createElement('canvas');
+  /* Reduce una imagen con calidad: a mitades sucesivas, para que no aparezcan motas de color falsas. */
   function drawTo(canvas, src, width) {
     const sw = src.width || src.naturalWidth, sh = src.height || src.naturalHeight;
     const w = Math.min(width, sw), h = Math.max(1, Math.round((sh * w) / sw));
+    let cur = src, cw = sw, ch = sh, flip = false;
+    while (cw >= w * 2) {
+      const t = flip ? stepB : stepA; flip = !flip;
+      const nw = Math.ceil(cw / 2), nh = Math.ceil(ch / 2);
+      t.width = nw; t.height = nh;
+      const tc = t.getContext('2d'); tc.imageSmoothingEnabled = true; tc.imageSmoothingQuality = 'high';
+      tc.drawImage(cur, 0, 0, cw, ch, 0, 0, nw, nh);
+      cur = t; cw = nw; ch = nh;
+    }
     canvas.width = w; canvas.height = h;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    ctx.drawImage(src, 0, 0, w, h);
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(cur, 0, 0, cw, ch, 0, 0, w, h);
     return ctx;
   }
   const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -370,13 +382,26 @@
         out.push(rec);
         if (i % 2 === 0) await tick();
       }
-      // 4. veredictos; una foto pegada en el tiempo a una segura pasa a dudosa
+      // 4. veredictos
       sigs.forEach((_, k) => {
-        out.forEach((r) => { r.per[k].verdict = r.per[k].plate ? 'sure' : KRT.verdict(r.per[k].score); });
+        const num = state.karts[idxs[k]].num ? String(+state.karts[idxs[k]].num) : '';
+        out.forEach((r) => {
+          const p = r.per[k];
+          // dorsales de OTROS karts leídos con claridad (un "5" suelto no cuenta contra el 25)
+          const others = num ? (r.reads || []).filter((q) => q.num !== num && !num.includes(q.num) && q.conf >= 90) : [];
+          p.nearOther = p.w > 0 && others.some((q) => { const cx = q.x + q.w / 2; return cx >= p.x - 1.5 * p.w && cx <= p.x + 2.5 * p.w && q.y >= p.y - 0.5 * p.h && q.y <= p.y + 3 * p.h; });
+          let v = p.plate ? 'sure' : KRT.verdict(p.score);
+          if (!p.plate) {
+            if (v === 'sure' && others.length) v = 'maybe';        // se leen otros dorsales y no el tuyo: a revisar
+            else if (v === 'maybe' && p.nearOther) v = 'no';        // el piloto parecido lleva otro dorsal
+          }
+          p.verdict = v;
+        });
+        // una foto pegada en el tiempo a una segura pasa a dudosa
         const sureTimes = out.map((r, i) => (r.per[k].verdict === 'sure' ? items[i].time : NaN)).filter((t) => !isNaN(t));
         out.forEach((r, i) => {
           const p = r.per[k];
-          if (p.verdict === 'no' && (p.score >= 0.25 || !sigs[k]) && sureTimes.some((t) => Math.abs(t - items[i].time) <= (sigs[k] ? 2 : 1))) p.verdict = 'maybe';
+          if (p.verdict === 'no' && !p.nearOther && (p.score >= 0.5 || !sigs[k]) && sureTimes.some((t) => Math.abs(t - items[i].time) <= 1)) p.verdict = 'maybe';
           p.on = p.verdict === 'sure';
         });
       });
