@@ -699,6 +699,43 @@
     });
   }
 
+  /* ---------- colores (los mismos fondos y resaltes que KartRank, y la misma clave guardada) ---------- */
+  (function tema() {
+    const F = { carbon: ['Carbón', '#0c0d10', '#14161b'], azul: ['Azul noche', '#0a0f1c', '#111a2b'], pizarra: ['Pizarra', '#1c1f25', '#252931'], verde: ['Verde boxes', '#08130f', '#0f1d17'], burdeos: ['Burdeos', '#150a0d', '#1f1015'], negro: ['Negro total', '#000000', '#0b0b0d'], claro: ['Claro (alto contraste)', '#f2f3f5', '#ffffff'] };
+    const R = { amarillo: ['Amarillo', '#ffd23f'], naranja: ['Naranja', '#ff7a1a'], cian: ['Cian', '#22d3ee'], azul: ['Azul', '#5b9bff'], verde: ['Verde', '#1fbf5b'], rosa: ['Rosa', '#ff5fa8'], blanco: ['Blanco', '#f2f4f8'], amarillof: ['Amarillo flúor', '#e8ff00', 1], verdef: ['Verde flúor', '#39ff14', 1], azulf: ['Azul flúor', '#0096ff', 1], turquesaf: ['Turquesa flúor', '#00ffd0', 1], naranjaf: ['Naranja flúor', '#ff5f00', 1], rojof: ['Rojo intenso', '#ff1f4b', 1], rosaf: ['Rosa flúor', '#ff2fb0', 1], magentaf: ['Magenta', '#f000ff', 1], violetaf: ['Violeta eléctrico', '#a259ff', 1] };
+    let T = { f: 'azul', r: 'amarillof' };
+    try { Object.assign(T, JSON.parse(localStorage.getItem('blr_tema') || 'null') || {}); } catch (e) { /* sin almacenamiento */ }
+    const pop = $('temaPop'), btn = $('temaBtn');
+    function apply(t) {
+      if (!F[t.f]) t.f = 'azul'; if (!R[t.r]) t.r = 'amarillof';
+      T = { f: t.f, r: t.r };
+      try { localStorage.setItem('blr_tema', JSON.stringify(T)); } catch (e) { /* sin almacenamiento */ }
+      const h = document.documentElement; h.dataset.fondo = T.f; h.dataset.resalte = T.r;
+      document.querySelectorAll('meta[name=theme-color]').forEach((m) => (m.content = F[T.f][1]));
+      document.querySelectorAll('meta[name=apple-mobile-web-app-status-bar-style]').forEach((m) => (m.content = T.f === 'claro' ? 'default' : 'black-translucent'));
+      $('temaSw').style.background = 'linear-gradient(135deg,' + F[T.f][2] + ' 50%,' + R[T.r][1] + ' 50%)';
+      if (!pop.hidden) paint();
+    }
+    function chip(kind, k, label, color, on) {
+      return '<button type="button" class="tchip' + (on ? ' on' : '') + '" data-' + kind + '="' + k + '"><span class="sw" style="background:' + color + '"></span>' + label + '</button>';
+    }
+    function paint() {
+      const neg = (k) => T.f === 'claro' && k === 'blanco';
+      const res = (fluor) => Object.entries(R).filter(([, v]) => !!v[2] === fluor).map(([k, v]) => chip('tr', k, neg(k) ? 'Negro' : v[0], neg(k) ? '#111318' : v[1], T.r === k)).join('');
+      pop.innerHTML = '<h4>Fondo</h4><div class="row">' + Object.entries(F).map(([k, v]) => chip('tf', k, v[0], v[2], T.f === k)).join('') + '</div>' +
+        '<h4>Resalte · clásicos</h4><div class="row">' + res(false) + '</div>' +
+        '<h4>Resalte · flúor e intensos</h4><div class="row">' + res(true) + '</div>' +
+        '<div class="mini">Se guarda en este navegador. Son los mismos colores que KartRank.</div>';
+      pop.querySelectorAll('[data-tf]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); apply({ f: b.dataset.tf, r: T.r }); }));
+      pop.querySelectorAll('[data-tr]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); apply({ f: T.f, r: b.dataset.tr }); }));
+    }
+    btn.onclick = (e) => { e.stopPropagation(); pop.hidden = !pop.hidden; if (!pop.hidden) paint(); };
+    pop.onclick = (e) => e.stopPropagation();
+    document.addEventListener('click', () => { pop.hidden = true; });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') pop.hidden = true; });
+    apply(T);
+  })();
+
   /* ---------- arranque ---------- */
   loadKarts(); renderKart(); renderLoaded();
 })();

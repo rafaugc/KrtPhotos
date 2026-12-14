@@ -3,21 +3,29 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>KrtPhotos</title>
+<title>KR · Fotos</title>
 <meta name="description" content="Encuentra las fotos de tu kart en la carpeta de la carrera.">
-<meta name="theme-color" content="#24272C">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='6' y='10' width='52' height='44' rx='12' fill='%23FFD400' stroke='%2324272C' stroke-width='5'/%3E%3Ctext x='32' y='44' font-family='Arial' font-weight='900' font-size='28' text-anchor='middle' fill='%2324272C'%3EK%3C/text%3E%3C/svg%3E">
+<meta name="theme-color" content="#0a0f1c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="KR Fotos">
+<link rel="icon" href="favicon.png?v=8" sizes="32x32">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=8">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Saira:wght@400;500;600&family=Saira+Condensed:wght@600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=7">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<script>/* colores de KartRank: se aplican antes de pintar para que no parpadee (misma clave que KartRank) */
+try{const t=JSON.parse(localStorage.getItem('blr_tema')||'null')||{},h=document.documentElement;h.dataset.fondo=t.f||'azul';h.dataset.resalte=t.r||'amarillof';}catch(e){}</script>
+<link rel="stylesheet" href="tema.css?v=8">
+<link rel="stylesheet" href="styles.css?v=8">
 </head>
 <body>
-<div class="kerb" aria-hidden="true"></div>
-
+<div class="wrap">
 <header class="top">
-  <a class="brand" href="./" aria-label="KrtPhotos, inicio"><span class="brand-plate">Krt</span><span class="brand-word">Photos</span></a>
-  <p class="top-note">Las fotos no salen de tu dispositivo.</p>
+  <a class="logo" href="./" aria-label="KR fotos, inicio"><img class="lg-d" src="logo-oscuro.png?v=8" alt="KR"><img class="lg-l" src="logo-claro.png?v=8" alt="KR"><span>fotos</span></a>
+  <div class="grow"></div>
+  <span class="pill ok top-note">Las fotos no salen de tu dispositivo</span>
+  <div class="tema"><button id="temaBtn" type="button" title="Colores de la app"><span class="sw" id="temaSw"></span>Colores</button><div class="tpop" id="temaPop" hidden></div></div>
 </header>
 
 <main class="layout">
@@ -26,14 +34,16 @@
   <aside class="pit" aria-label="Tu kart">
     <div id="kartTabs" class="kart-tabs" role="tablist"></div>
 
-    <div class="plate-wrap">
-      <label class="plate" for="num">
+    <div class="card plate-card">
+      <h4><label for="num">Dorsal</label></h4>
+      <div class="plate">
         <input id="num" class="plate-num" inputmode="numeric" pattern="[0-9]*" maxlength="3" placeholder="25" autocomplete="off" aria-label="Dorsal del kart">
-      </label>
-      <p class="plate-hint">Escribe tu dorsal: se leerá en las placas</p>
+      </div>
+      <p class="plate-hint mini">Se leerá en las placas de cada foto</p>
     </div>
 
-    <div class="ref">
+    <div class="card ref">
+      <h4>Foto de tu piloto</h4>
       <div id="refEmpty" class="ref-empty" tabindex="0" role="button" aria-label="Añadir foto de referencia">
         <strong>Pega una foto de tu piloto</strong>
         <span>Cmd+V, arrástrala aquí o toca para elegirla. Encuentra las fotos donde el dorsal no se lee.</span>
@@ -42,7 +52,7 @@
         <canvas id="refCanvas"></canvas>
         <div id="refBox" class="ref-box"></div>
       </div>
-      <p id="refHelp" class="ref-help" hidden>Arrastra un recuadro ajustado sobre el piloto, del casco a las rodillas.</p>
+      <p id="refHelp" class="ref-help mini" hidden>Arrastra un recuadro ajustado sobre el piloto, del casco a las rodillas.</p>
       <div id="refActions" class="ref-actions" hidden>
         <div id="swatches" class="swatches" aria-label="Colores que buscará"></div>
         <button id="refChange" class="link-btn" type="button">Cambiar foto</button>
@@ -56,18 +66,18 @@
   <!-- Columna de las fotos -->
   <section class="track" aria-label="Fotos">
 
-    <div id="drop" class="drop">
+    <div id="drop" class="card drop">
       <h1>Encuentra las fotos de tu kart</h1>
       <p class="drop-lead">Arrastra aquí la carpeta de la carrera, un zip o las fotos sueltas, o pega el enlace donde están.</p>
       <div class="drop-actions">
         <button id="pickFolder" class="btn" type="button">Elegir carpeta</button>
-        <button id="pickFiles" class="btn btn-quiet" type="button">Elegir fotos o zip</button>
+        <button id="pickFiles" class="btn ghost" type="button">Elegir fotos o zip</button>
       </div>
       <div class="link-row">
         <label for="linkUrl">O pega el enlace de Dropbox, de Drive o de una página con las fotos</label>
         <div class="link-box">
           <input id="linkUrl" type="url" inputmode="url" placeholder="https://www.dropbox.com/…" autocomplete="off" spellcheck="false">
-          <button id="linkGo" class="btn" type="button">Cargar enlace</button>
+          <button id="linkGo" class="btn ghost" type="button">Cargar enlace</button>
         </div>
       </div>
       <p class="drop-foot">¿La galería pide pulsar un botón o iniciar sesión? Arrastra <a id="bookmarklet" class="bm" href="#">Enviar a KrtPhotos</a> a tu barra de marcadores. Luego abre la galería, entra como siempre y pulsa ese marcador: las fotos aparecerán aquí.</p>
@@ -75,16 +85,16 @@
       <input id="filesInput" type="file" accept="image/*,.zip,application/zip" multiple hidden>
     </div>
 
-    <div id="loaded" class="loaded" hidden>
+    <div id="loaded" class="card loaded" hidden>
       <div class="loaded-line">
-        <p><strong id="countPhotos">0</strong> <span id="countLabel">fotos cargadas</span></p>
+        <p class="bk"><b id="countPhotos">0</b><span id="countLabel">fotos cargadas</span></p>
         <button id="clearPhotos" class="link-btn" type="button">Cambiar fotos</button>
       </div>
-      <button id="go" class="btn btn-go" type="button" disabled>Buscar mi kart</button>
+      <button id="go" class="btn go" type="button" disabled>Buscar mi kart</button>
       <p id="goHint" class="go-hint"></p>
     </div>
 
-    <div id="progress" class="progress" hidden>
+    <div id="progress" class="card progress" hidden>
       <div class="lap"><div id="lapBar" class="lap-bar"></div></div>
       <p id="progressText">Preparando…</p>
       <button id="cancel" class="link-btn" type="button">Cancelar</button>
@@ -96,30 +106,30 @@
         <button id="rerun" class="link-btn" type="button">Volver a buscar</button>
         <button id="newPhotos" class="link-btn" type="button">Cambiar fotos</button>
       </div>
-      <div id="warn" class="warn" hidden></div>
+      <div id="warn" class="warn-inc" hidden></div>
       <div id="resultTabs" class="kart-tabs result-tabs" role="tablist"></div>
 
       <section class="group group-sure">
-        <header><h2>Seguras</h2><span id="nSure" class="count">0</span><button class="link-btn" data-all="sure" type="button">Quitar todas</button></header>
+        <header><h2>Seguras</h2><span id="nSure" class="pill ok">0</span><button class="link-btn" data-all="sure" type="button">Quitar todas</button></header>
         <p id="emptySure" class="empty" hidden>Ninguna foto coincide con claridad. Mira las dudosas o prueba con otra foto de referencia.</p>
         <div id="gridSure" class="grid"></div>
       </section>
 
       <section class="group group-maybe">
-        <header><h2>Dudosas</h2><span id="nMaybe" class="count">0</span><span class="group-note">Toca las que sean tuyas</span></header>
+        <header><h2>Dudosas</h2><span id="nMaybe" class="pill warn">0</span><span class="mini">Toca las que sean tuyas</span></header>
         <div id="gridMaybe" class="grid"></div>
       </section>
 
       <details class="group group-no">
-        <summary><h2>Descartadas</h2><span id="nNo" class="count">0</span></summary>
+        <summary><h2>Descartadas</h2><span id="nNo" class="pill">0</span></summary>
         <div id="gridNo" class="grid grid-small"></div>
       </details>
 
       <div class="savebar">
         <p><strong id="nSel">0</strong> fotos elegidas</p>
         <div class="savebar-actions">
-          <button id="saveShare" class="btn btn-quiet" type="button" hidden>Compartir</button>
-          <button id="saveFolder" class="btn btn-quiet" type="button" hidden>Guardar en una carpeta</button>
+          <button id="saveShare" class="btn ghost" type="button" hidden>Compartir</button>
+          <button id="saveFolder" class="btn ghost" type="button" hidden>Guardar en una carpeta</button>
           <button id="saveZip" class="btn" type="button">Descargar zip</button>
         </div>
       </div>
@@ -127,15 +137,16 @@
 
   </section>
 </main>
+</div>
 
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="vendor/tesseract.min.js?v=7"></script>
-<script src="fflate.js?v=7"></script>
-<script src="zipstream.js?v=7"></script>
-<script src="vendor/ort/ort.wasm.min.js?v=7"></script>
-<script src="engine.js?v=7"></script>
-<script src="ocr.js?v=7"></script>
-<script src="app.js?v=7"></script>
+<script src="vendor/tesseract.min.js?v=8"></script>
+<script src="fflate.js?v=8"></script>
+<script src="zipstream.js?v=8"></script>
+<script src="vendor/ort/ort.wasm.min.js?v=8"></script>
+<script src="engine.js?v=8"></script>
+<script src="ocr.js?v=8"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>
