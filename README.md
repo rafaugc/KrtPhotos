@@ -39,4 +39,11 @@ los modelos PP-OCRv4 de [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR)
 ## Pendiente
 
 - Subcarpetas de Drive.
+
+## Galerías que piden pulsar un botón o iniciar sesión
+
+La app no entra por ti en esas páginas. Arrastra el botón **Enviar a KrtPhotos**
+(en la pantalla inicial) a la barra de marcadores, abre la galería como siempre y
+pulsa ese marcador: recoge las fotos de la página que estás viendo y las manda a
+KrtPhotos.
 - Guardar en Google Fotos.

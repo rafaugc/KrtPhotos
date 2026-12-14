@@ -165,3 +165,5 @@ button, input { font: inherit; color: inherit; }
   .btn { font-size: 19px; padding: 8px 16px; }
 }
 @media (prefers-reduced-motion: reduce) { .lap-bar { transition: none; } }
+
+.bm { display: inline-block; font-family: var(--display); font-weight: 700; font-size: 17px; color: var(--tarmac); background: var(--plate); border: 2px solid var(--tarmac); border-radius: 8px; padding: 1px 10px; text-decoration: none; cursor: grab; }

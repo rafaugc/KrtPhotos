@@ -316,7 +316,7 @@
     const list = [...urls.keys()];
     if (list.length < 2) {
       const gated = doc.querySelector('input[type=password], form[id*=cceso], form[id*=ogin]');
-      throw new Error(gated ? 'Esa galería pide pulsar un botón o una contraseña para mostrar las fotos, y no se puede leer desde un enlace.' : 'No he encontrado fotos en esa página. Si las muestra al pulsar un botón o al desplazarse, no se pueden leer desde un enlace.');
+      throw new Error(gated ? 'Esa galería pide pulsar un botón o iniciar sesión antes de mostrar las fotos. Ábrela tú en otra pestaña y usa el marcador "Enviar a KrtPhotos" (está explicado más abajo).' : 'No he encontrado fotos en esa página. Si las muestra al pulsar un botón o al desplazarse, no se pueden leer desde un enlace.');
     }
     let done = 0; const seen = {};
     await pool(list, 6, async (h) => {
@@ -334,6 +334,54 @@
       setProgress(++done / list.length, 'Trayendo fotos: ' + done + ' de ' + list.length);
     });
   }
+
+  /* Lista de fotos enviada desde otra pestaña con el botón "Enviar a KrtPhotos". */
+  async function loadList(urls, title) {
+    if (state.busy) return;
+    state.busy = true; state.cancel = false;
+    dropResults(); state.items = [];
+    $('drop').hidden = true; $('loaded').hidden = true; $('progress').hidden = false;
+    let done = 0; const seen = {};
+    try {
+      await pool(urls, 8, async (h) => {
+        try {
+          let f = null;
+          try { f = await fetch(h); if (!f.ok) f = null; } catch (e) { f = null; } // directo si la web lo permite
+          if (!f) f = await via(h);
+          if (f.ok) {
+            const b = await f.blob();
+            if (/image\//.test(b.type || f.headers.get('content-type') || '') && b.size > 30000) {
+              let name = decodeURIComponent(new URL(h).pathname.split('/').pop() || 'foto.jpg');
+              if (!IMG_RE.test(name)) name += '.jpg';
+              if (seen[name]) name = name.replace(/(\.\w+)$/, '-' + seen[name] + '$1'); seen[name] = (seen[name] || 0) + 1;
+              addFile(new File([b], name, { type: b.type || 'image/jpeg' }), name);
+            }
+          }
+        } catch (e) { /* foto no accesible: se salta */ }
+        setProgress(++done / urls.length, 'Trayendo fotos' + (title ? ' de "' + title.slice(0, 40) + '"' : '') + ': ' + done + ' de ' + urls.length);
+      });
+      state.items.sort((x, y) => x.name.localeCompare(y.name, undefined, { numeric: true }));
+      if (!state.items.length) toast('No he podido traer ninguna foto de esa página.', 8000);
+    } catch (e) { if (e.message !== 'cancel') toast(e.message, 9000); }
+    state.busy = false; $('progress').hidden = true;
+    renderLoaded();
+  }
+  window.addEventListener('message', (e) => {
+    const d = e.data && e.data.krtphotos;
+    if (!d || !Array.isArray(d.urls)) return;
+    try { e.source.postMessage('krtphotos-ok', e.origin); } catch (err) { /* la otra pestaña se cerró */ }
+    if (state.gotList === d.urls.length + '|' + d.urls[0]) return; // el botón repite el envío hasta que contestamos
+    state.gotList = d.urls.length + '|' + d.urls[0];
+    const urls = [...new Set(d.urls.filter((u) => typeof u === 'string' && /^https?:\/\/[^\s]+$/i.test(u)))].slice(0, 3000);
+    if (urls.length) loadList(urls, typeof d.title === 'string' ? d.title : '');
+  });
+  /* El botón para la barra de marcadores: recoge las fotos de la página que estés viendo y las manda aquí. */
+  (function bookmarklet() {
+    const code = "(()=>{const S=new Set(),add=u=>{try{u=new URL(u,location.href).href;if(/\\.(jpe?g|png|webp)($|[?#])/i.test(u))S.add(u)}catch(e){}};document.querySelectorAll('[data-bk-href]').forEach(a=>add(a.getAttribute('data-bk-href')));if(!S.size)document.querySelectorAll('a[href]').forEach(a=>add(a.href));if(S.size<3)document.querySelectorAll('img').forEach(i=>add(i.getAttribute('data-full')||i.getAttribute('data-src')||i.currentSrc||i.src));if(!S.size){alert('KrtPhotos: no veo fotos en esta página.');return}const O='" + location.origin + "',w=window.open('" + location.origin + location.pathname + "');if(!w){alert('KrtPhotos: el navegador ha bloqueado la ventana. Permite las ventanas emergentes en esta página.');return}const m={krtphotos:{urls:[...S],title:document.title}};const t=setInterval(()=>{try{w.postMessage(m,O)}catch(e){}},700);addEventListener('message',e=>{if(e.origin===O&&e.data==='krtphotos-ok')clearInterval(t)});setTimeout(()=>clearInterval(t),90000)})()";
+    const a = $('bookmarklet');
+    a.setAttribute('href', 'javascript:' + encodeURIComponent(code));
+    a.addEventListener('click', (e) => { e.preventDefault(); toast('Este botón no se pulsa aquí: arrástralo a la barra de marcadores y púlsalo cuando estés en la galería.', 7000); });
+  })();
 
   async function loadLink(raw) {
     let url = (raw || '').trim();
